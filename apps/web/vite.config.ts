@@ -5,6 +5,23 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
+// These shared icons are already in the startup graph. Keep them together so the
+// lazy routes don't split them into individual startup requests.
+const startupIcons = new Set([
+  'arrow-right',
+  'arrow-up',
+  'bug',
+  'check',
+  'chevron-right',
+  'circle-x',
+  'copy',
+  'database',
+  'file-text',
+  'rotate-ccw',
+  'search',
+  'triangle-exclamation-point',
+]);
+
 /** The Tessera server `pnpm dev` runs next to the app (`apps/server/src/dev.ts`). */
 const devServer = process.env.TESSERA_DEV_SERVER ?? 'http://localhost:8787';
 
@@ -70,6 +87,23 @@ export default defineConfig({
   preview: { port: 4173 },
   build: {
     target: 'es2022',
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'startup-icons',
+              test: (id) => {
+                const icon =
+                  /[\\/]lucide-react[\\/]dist[\\/]esm[\\/]icons[\\/]([^\\/]+)\.mjs$/.exec(id)?.[1];
+                return icon !== undefined && startupIcons.has(icon);
+              },
+              includeDependenciesRecursively: false,
+            },
+          ],
+        },
+      },
+    },
     sourcemap: true,
     // The budget (SPEC.md) is 250 KB gzip for the startup JS. At the usual ~3.2:1 ratio that is
     // about 750 KB minified, so the warning fires when the shell chunk nears the budget.

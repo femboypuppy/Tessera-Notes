@@ -27,7 +27,7 @@
   "dependencies": {
     "@tessera/core": "workspace:*",
     "@tessera/ui": "workspace:*",
-    "fflate": "0.8.3",
+    "fflate": "0.8.4",
     "yaml": "2.9.1",
     "yjs": "13.6.33"
   },
@@ -62,13 +62,13 @@
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.3",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.1",
     "lint-staged": "17.5.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "react-router": "8.4.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.4",
     "tailwindcss": "4.3.3",
     "vite": "8.3.0"
   }
