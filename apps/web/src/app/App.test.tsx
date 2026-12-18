@@ -365,7 +365,7 @@ describe('feature extension points', () => {
       }),
     ]);
     await createWorkspace(user, 'Orbit Lab');
-    await user.click(screen.getByRole('button', { name: 'Switch workspace' }));
+    await user.click(screen.getByRole('button', { name: 'Orbit Lab' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Open folder…' }));
     await waitFor(() => expect(ran).toEqual(['Orbit Lab']));
   });
@@ -399,7 +399,7 @@ describe('feature extension points', () => {
     act(() => opened[0]?.switchWorkspace(second.id));
     await waitFor(() => expect(opened).toHaveLength(2));
     expect(opened[1]?.workspace.info.name).toBe('Second');
-    expect(await screen.findByRole('button', { name: 'Switch workspace' })).toHaveTextContent(
+    expect(await screen.findByRole('button', { name: 'Second' })).toHaveTextContent(
       'Second',
     );
 
