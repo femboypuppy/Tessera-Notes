@@ -1,6 +1,6 @@
 {
   "name": "@tessera/core",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "Tessera contracts: data model, canonical document schema, interfaces, extension points and in-memory stubs.",
   "license": "MIT",

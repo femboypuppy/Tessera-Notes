@@ -49,8 +49,8 @@ body:
     id: version
     attributes:
       label: Tessera version
-      description: The release you use (for example 0.1.4), or the commit if you built it yourself.
-      placeholder: 0.1.4
+      description: The release you use (for example 0.1.5), or the commit if you built it yourself.
+      placeholder: 0.1.5
     validations:
       required: true
   - type: dropdown

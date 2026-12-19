@@ -48,7 +48,23 @@ export class TauriDocStore implements DocStore {
   }
 
   storeUpdate(docName: string, update: Uint8Array): Promise<void> {
-    const write = this.backend.storeUpdate(this.workspaceId, docName, update);
+    return this.write(docName, update, false);
+  }
+
+  storeRemoteUpdate(docName: string, update: Uint8Array): Promise<void> {
+    return this.write(docName, update, true);
+  }
+
+  async replayPendingSync(markDirty: (names: string[]) => Promise<void>): Promise<void> {
+    const pending = await this.backend.pendingSyncWrites(this.workspaceId);
+    if (!pending.length) return;
+    // A crash before this acknowledgment can replay a hint, but cannot lose a saved edit.
+    await markDirty(pending.map(({ docName }) => docName));
+    await this.backend.acknowledgeSyncWrites(this.workspaceId, pending);
+  }
+
+  private write(docName: string, update: Uint8Array, remote: boolean): Promise<void> {
+    const write = this.backend.storeUpdate(this.workspaceId, docName, update, remote);
     this.pending.add(write);
     void write.then(
       () => this.pending.delete(write),

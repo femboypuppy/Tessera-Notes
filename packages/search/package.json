@@ -1,6 +1,6 @@
 {
   "name": "@tessera/search",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "Tessera search, command palette, backlinks and graph view.",
   "license": "MIT",

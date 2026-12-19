@@ -34,6 +34,8 @@ const COMMANDS: &[&str] = &[
     "workspace_merge_conflict",
     "doc_load",
     "doc_store",
+    "doc_sync_pending",
+    "doc_sync_acknowledge",
     "doc_compact",
     "doc_delete",
     "doc_list",
