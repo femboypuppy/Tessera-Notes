@@ -78,6 +78,8 @@ describe('FormulaDialog', () => {
     await user.clear(input);
     await user.click(screen.getByRole('button', { name: 'Insert Pages' }));
     expect(input).toHaveValue('prop("Pages")');
+    expect(input).toHaveFocus();
+    expect(input).toHaveProperty('selectionStart', 'prop("Pages")'.length);
     await user.type(input, ' * 2');
     await user.click(screen.getByRole('button', { name: 'Insert round(number, digits)' }));
     expect(input).toHaveValue('prop("Pages") * 2round(');
