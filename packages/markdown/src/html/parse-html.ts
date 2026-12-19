@@ -605,5 +605,5 @@ export function parseHtmlToDoc(html: string): AnyNodeJSON {
     ADD_ATTR: ['checked', 'aria-checked', 'role', 'start', 'open'],
     ALLOW_DATA_ATTR: true,
   });
-  return { type: 'doc', content: new HtmlToDoc().blocks(fragment) };
+  return { type: 'doc', content: fragment ? new HtmlToDoc().blocks(fragment) : [] };
 }
