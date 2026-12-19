@@ -106,6 +106,34 @@ pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn native_wayland_without_x11(
+    wayland_display: bool,
+    session_type: Option<&str>,
+    x11_display: bool,
+) -> bool {
+    !x11_display && (wayland_display || session_type == Some("wayland"))
+}
+
+#[cfg(target_os = "linux")]
+fn shortcut_display_error() -> Option<&'static str> {
+    let has_var = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    let session_type = std::env::var("XDG_SESSION_TYPE").ok();
+    native_wayland_without_x11(
+        has_var("WAYLAND_DISPLAY"),
+        session_type.as_deref(),
+        has_var("DISPLAY"),
+    )
+    .then_some(
+        "The global shortcut requires X11 or XWayland. Use Quick capture from the command palette instead.",
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn shortcut_display_error() -> Option<&'static str> {
+    None
+}
+
 #[cfg(desktop)]
 pub fn apply_shortcut<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
@@ -115,17 +143,23 @@ pub fn apply_shortcut<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
     let _ = shortcuts.unregister_all();
     let mut error = None;
     if prefs.capture_enabled {
-        match prefs.capture_shortcut.parse::<Shortcut>() {
-            Ok(shortcut) => {
-                if let Err(e) = shortcuts.register(shortcut) {
-                    error = Some(format!("{} is not available: {e}", prefs.capture_shortcut));
+        // The Linux backend is X11-only and can report success when its event thread
+        // couldn't connect to a display. Don't show the shortcut as available in this case.
+        if let Some(message) = shortcut_display_error() {
+            error = Some(message.into());
+        } else {
+            match prefs.capture_shortcut.parse::<Shortcut>() {
+                Ok(shortcut) => {
+                    if let Err(e) = shortcuts.register(shortcut) {
+                        error = Some(format!("{} is not available: {e}", prefs.capture_shortcut));
+                    }
                 }
-            }
-            Err(e) => {
-                error = Some(format!(
-                    "{} is not a valid shortcut: {e}",
-                    prefs.capture_shortcut
-                ))
+                Err(e) => {
+                    error = Some(format!(
+                        "{} is not a valid shortcut: {e}",
+                        prefs.capture_shortcut
+                    ))
+                }
             }
         }
     }
@@ -139,4 +173,18 @@ pub fn apply_shortcut<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
 #[cfg(not(desktop))]
 pub fn apply_shortcut<R: Runtime>(_app: &AppHandle<R>) -> Result<()> {
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::native_wayland_without_x11;
+
+    #[test]
+    fn only_flags_wayland_sessions_without_an_x11_display() {
+        assert!(native_wayland_without_x11(true, None, false));
+        assert!(native_wayland_without_x11(false, Some("wayland"), false));
+        assert!(!native_wayland_without_x11(true, Some("wayland"), true));
+        assert!(!native_wayland_without_x11(false, Some("x11"), true));
+        assert!(!native_wayland_without_x11(false, None, false));
+    }
 }
