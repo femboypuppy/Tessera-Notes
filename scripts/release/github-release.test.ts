@@ -8,6 +8,7 @@ import {
   formatChecksums,
   GitHubReleases,
   updaterPlatforms,
+  releaseAssetLabel,
   isPrerelease,
   verifyVersion,
   versionFromTag,
@@ -228,8 +229,8 @@ describe('GitHubReleases', () => {
       [`GET ${api}/repos/o/r/releases/assets/1`]: () => new Response('dmg'),
       [`GET ${api}/repos/o/r/releases/assets/2`]: () => new Response('msi'),
       [`DELETE ${api}/repos/o/r/releases/assets/3`]: () => new Response(null, { status: 204 }),
-      ['POST https://uploads.example/repos/o/r/releases/7/assets?name=SHA256SUMS.txt']: () =>
-        Response.json({ id: 4 }),
+      ['POST https://uploads.example/repos/o/r/releases/7/assets?name=SHA256SUMS.txt&label=SHA-256+checksums+%28optional+verification%29']:
+        () => Response.json({ id: 4 }),
     });
     const client = new GitHubReleases({ token: 't', repo: 'o/r', apiUrl: api, fetch: fetchImpl });
     const text = await client.uploadChecksums('7');
@@ -251,8 +252,8 @@ describe('GitHubReleases', () => {
       [`GET ${api}/repos/o/r/releases/7/assets?per_page=100&page=1`]: () => Response.json(assets),
       [`DELETE ${api}/repos/o/r/releases/assets/${assets.length}`]: () =>
         new Response(null, { status: 204 }),
-      ['POST https://uploads.example/repos/o/r/releases/7/assets?name=latest.json']: () =>
-        Response.json({ id: 99 }),
+      ['POST https://uploads.example/repos/o/r/releases/7/assets?name=latest.json&label=Automatic+update+manifest+%28not+an+installer%29']:
+        () => Response.json({ id: 99 }),
     };
     for (const asset of assets.filter((a) => a.name.endsWith('.sig'))) {
       routes[`GET ${api}/repos/o/r/releases/assets/${asset.id}`] = () =>
@@ -304,6 +305,104 @@ describe('GitHubReleases', () => {
       partialClient.uploadUpdaterManifest('7', '2026-09-28T10:00:00.000Z'),
     ).rejects.toThrow(/darwin-aarch64, darwin-x86_64, linux-x86_64/);
     expect(partial.calls.some((call) => call.method !== 'GET')).toBe(false);
+  });
+
+  function tidyFixture(
+    options: { draft?: boolean; manifest?: boolean; badSignature?: boolean } = {},
+  ) {
+    const tag = 'v0.1.2';
+    const { manifest } = buildUpdaterManifest({
+      tag,
+      repo: 'o/r',
+      pubDate: '2026-09-28T10:00:00.000Z',
+      signatures: SIGNED_BUNDLES.map((file) => ({ file, signature: `sig of ${file}` })),
+    });
+    if (options.badSignature) manifest.platforms['windows-x86_64-msi']!.signature = 'mismatch';
+    const allAssets = [
+      ...SIGNED_BUNDLES.flatMap((name) => [name, `${name}.sig`]),
+      'Tessera_0.1.2_aarch64.dmg',
+      'Tessera_0.1.2_x64.dmg',
+      'unrelated.txt.sig',
+      ...(options.manifest === false ? [] : ['latest.json']),
+    ].map((name, index) => ({ id: index + 1, name, size: 1 }));
+    let assets = [...allAssets];
+    const assetRoute = `${api}/repos/o/r/releases/assets`;
+    const routes: Record<string, (init: RequestInit) => Response> = {
+      [`GET ${api}/repos/o/r/releases/7`]: () =>
+        Response.json(release({ tag_name: tag, draft: options.draft ?? true })),
+      [`GET ${api}/repos/o/r/releases/7/assets?per_page=100&page=1`]: () => Response.json(assets),
+      'POST https://uploads.example/repos/o/r/releases/7/assets?name=SHA256SUMS.txt&label=SHA-256+checksums+%28optional+verification%29':
+        () => Response.json({ id: 99 }),
+    };
+    for (const asset of allAssets) {
+      const url = `${assetRoute}/${asset.id}`;
+      routes[`GET ${url}`] = () =>
+        new Response(
+          asset.name === 'latest.json'
+            ? JSON.stringify(manifest)
+            : `sig of ${asset.name.replace(/\.sig$/, '')}`,
+        );
+      routes[`PATCH ${url}`] = () => Response.json(asset);
+      routes[`DELETE ${url}`] = () => {
+        assets = assets.filter(({ id }) => id !== asset.id);
+        return new Response(null, { status: 204 });
+      };
+    }
+    const { fetchImpl, calls } = fakeGitHub(routes);
+    const client = new GitHubReleases({ token: 't', repo: 'o/r', apiUrl: api, fetch: fetchImpl });
+    return { client, calls, allAssets, assetRoute, manifest };
+  }
+
+  it('labels downloads and removes only embedded sidecars before writing checksums', async () => {
+    const { client, calls, allAssets, assetRoute, manifest } = tidyFixture();
+    expect(await client.tidyDraftAssets('7')).toBe(7);
+    const expectedSidecars = SIGNED_BUNDLES.map((name) =>
+      allAssets.find((a) => a.name === `${name}.sig`)!,
+    );
+    expect(calls.filter(({ method }) => method === 'DELETE').map(({ url }) => url)).toEqual(
+      expectedSidecars.map(({ id }) => `${assetRoute}/${id}`),
+    );
+    expect(
+      calls.filter(({ method }) => method === 'PATCH').map(({ body }) => JSON.parse(body!)),
+    ).toContainEqual({ label: 'Windows MSI (legacy installer and updates)' });
+    expect(await client.tidyDraftAssets('7')).toBe(0);
+    // A rerun still has the same installer-specific entries, rather than falling back to NSIS.
+    expect(await client.uploadUpdaterManifest('7', 'ignored')).toEqual(manifest);
+    const checksums = await client.uploadChecksums('7');
+    for (const name of SIGNED_BUNDLES) {
+      expect(checksums).toContain(`  ${name}\n`);
+      expect(checksums).not.toContain(`  ${name}.sig\n`);
+    }
+    expect(checksums).toContain('  latest.json\n');
+    expect(checksums).toContain('  unrelated.txt.sig\n');
+  });
+
+  it.each([
+    [{ draft: false }, /published release/],
+    [{ manifest: false }, /No updater manifest/],
+    [{ badSignature: true }, /signature does not match/],
+  ] as const)(
+    'leaves release assets untouched if cleanup cannot be verified (%j)',
+    async (options, error) => {
+      const { client, calls } = tidyFixture(options);
+      await expect(client.tidyDraftAssets('7')).rejects.toThrow(error);
+      expect(calls.every(({ method }) => method === 'GET')).toBe(true);
+    },
+  );
+
+  it('distinguishes the four recommended downloads from alternate and updater files', () => {
+    expect(releaseAssetLabel('Tessera_0.1.2_aarch64.dmg')).toBe('macOS installer (Apple silicon)');
+    expect(releaseAssetLabel('Tessera_0.1.2_x64.dmg')).toBe('macOS installer (Intel)');
+    expect(releaseAssetLabel('Tessera_0.1.2_x64-setup.exe')).toBe(
+      'Windows Setup (64-bit, recommended)',
+    );
+    expect(releaseAssetLabel('Tessera_0.1.2_amd64.AppImage')).toBe(
+      'Linux AppImage (64-bit, recommended)',
+    );
+    expect(releaseAssetLabel('Tessera_0.1.2_x64.app.tar.gz')).toBe(
+      'macOS automatic updates (Intel)',
+    );
+    expect(releaseAssetLabel('Tessera_0.1.2_x64-setup.exe.sig')).toBeUndefined();
   });
 
   it('publishes drafts, making stable releases the latest', async () => {
