@@ -1,5 +1,6 @@
 import { validateDocJSON, type AnyNodeJSON } from '@tessera/core';
-import { describe, expect, it } from 'vitest';
+import DOMPurify from 'dompurify';
+import { describe, expect, it, vi } from 'vitest';
 import { createMarkdownCodec } from '../codec';
 import { tokenizeHtml } from './tokenize';
 import { parseHtmlToDoc } from './parse-html';
@@ -13,6 +14,16 @@ function parseHTML(html: string): AnyNodeJSON[] {
 }
 
 describe('parseHTML', () => {
+  it('fails closed when the sanitizer returns no fragment', () => {
+    const sanitize = vi.spyOn(DOMPurify, 'sanitize').mockReturnValueOnce(null as never);
+    try {
+      expect(parseHtmlToDoc('<p>untrusted</p>')).toEqual({ type: 'doc', content: [] });
+      expect(sanitize).toHaveBeenCalledOnce();
+    } finally {
+      sanitize.mockRestore();
+    }
+  });
+
   it('sanitizes: no scripts, handlers or unsafe URLs survive', () => {
     const html =
       '<p onclick="steal()">Hi <a href="javascript:alert(1)">link</a><script>alert(2)</script></p>' +
