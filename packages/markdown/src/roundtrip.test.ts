@@ -111,6 +111,16 @@ describe('round trips (property-based)', () => {
     );
   });
 
+  it('preserves a tag boundary after dropping inline HTML', () => {
+    const doc = codec.parse('a<a>#é\n*').doc;
+    const once = codec.serialize(doc);
+    const parsed = codec.parse(once).doc;
+
+    expect(once).toBe('a<!---->#é\n\\*\n');
+    expect(docJSONEqual(parsed, doc)).toBe(true);
+    expect(codec.serialize(parsed)).toBe(once);
+  });
+
   it('round trips the kitchen-sink document', () => {
     const doc = kitchenSinkDoc();
     const titles: Record<string, string> = {
