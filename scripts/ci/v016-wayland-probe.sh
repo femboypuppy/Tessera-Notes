@@ -44,10 +44,11 @@ export WAYLAND_DISPLAY="$socket"
 env -u DISPLAY timeout 8s wayland-info >"$ROOT/wayland-info.log"
 echo "Verified $session Wayland socket with a native client."
 set +e
-env -u DISPLAY -u XAUTHORITY GDK_BACKEND=wayland WAYLAND_DEBUG=client   timeout --kill-after=3s 18s tessera >"$ROOT/tessera.log" 2>&1
+env -u DISPLAY -u XAUTHORITY GDK_BACKEND=wayland WAYLAND_DEBUG=client   timeout --kill-after=3s 18s tessera-desktop >"$ROOT/tessera.log" 2>&1
 rc=$?
 set -e
 echo "Tessera native Wayland, no DISPLAY: exit=${rc}"
+if [[ "$rc" != 124 ]]; then tail -n 25 "$ROOT/tessera.log"; fi
 grep -Ei 'global.hotkey|global.shortcut|error while building|panic|set_title' "$ROOT/tessera.log" | tail -n 20 || true
 # This is a separate, isolated Secret Service smoke, not an app sign-in test.
 if [[ "$desktop" == gnome ]]; then
