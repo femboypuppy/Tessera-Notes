@@ -82,7 +82,7 @@ interface Entry {
   sync: SyncHandle | null;
   releaseTimer: ReturnType<typeof setTimeout> | null;
   pending: Set<Promise<void>>;
-  failed: Uint8Array[];
+  failed: Array<{ update: Uint8Array; remote: boolean }>;
   storedSinceLoad: number;
   unwatch: (() => void) | null;
   closed: boolean;
@@ -221,7 +221,8 @@ export class DocManager {
       'update',
       (update: Uint8Array, origin: unknown, _doc: Y.Doc, transaction: Y.Transaction) => {
         if (entry.deleted) return;
-        if (origin !== STORE_ORIGIN) this.persist(entry, update);
+        if (origin !== STORE_ORIGIN)
+          this.persist(entry, update, entry.sync?.isRemoteOrigin?.(origin) === true);
         if (origin === STORE_ORIGIN && !entry.loaded) return;
         this.options.onDocUpdate?.({
           docName,
@@ -324,17 +325,27 @@ export class DocManager {
     return done;
   }
 
-  private persist(entry: Entry, update: Uint8Array): void {
-    const payload = entry.failed.length ? Y.mergeUpdates([...entry.failed, update]) : update;
+  private store(entry: Entry, update: Uint8Array, remote: boolean): Promise<void> {
+    const store = this.options.docStore;
+    return remote && store.storeRemoteUpdate
+      ? store.storeRemoteUpdate(entry.docName, update)
+      : store.storeUpdate(entry.docName, update);
+  }
+
+  private persist(entry: Entry, update: Uint8Array, remote: boolean): void {
+    const failed = entry.failed;
+    const payload = failed.length
+      ? Y.mergeUpdates([...failed.map((item) => item.update), update])
+      : update;
+    const remoteOnly = remote && failed.every((item) => item.remote);
     entry.failed = [];
-    const write: Promise<void> = this.options.docStore
-      .storeUpdate(entry.docName, payload)
+    const write: Promise<void> = this.store(entry, payload, remoteOnly)
       .then(
         () => {
           entry.storedSinceLoad += 1;
         },
         (error: unknown) => {
-          entry.failed.push(payload);
+          entry.failed.push({ update: payload, remote: remoteOnly });
           this.report(error, entry.docName, 'store');
         },
       )
@@ -346,12 +357,13 @@ export class DocManager {
 
   private async retryFailed(entry: Entry): Promise<void> {
     if (!entry.failed.length) return;
-    const payload = Y.mergeUpdates(entry.failed);
+    const payload = Y.mergeUpdates(entry.failed.map((item) => item.update));
+    const remote = entry.failed.every((item) => item.remote);
     entry.failed = [];
     try {
-      await this.options.docStore.storeUpdate(entry.docName, payload);
+      await this.store(entry, payload, remote);
     } catch (error) {
-      entry.failed.push(payload);
+      entry.failed.push({ update: payload, remote });
       this.report(error, entry.docName, 'store');
     }
   }

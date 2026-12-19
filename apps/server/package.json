@@ -1,6 +1,6 @@
 {
   "name": "@tessera/server",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "The Tessera sync and API server (Hocuspocus, SQLite, Hono).",
   "license": "MIT",

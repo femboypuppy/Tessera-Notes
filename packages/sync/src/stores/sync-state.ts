@@ -111,7 +111,8 @@ export class SyncStateStore {
     const names = [...docNames];
     if (names.length === 0) return;
     const db = this.requireDb();
-    const transaction = db.transaction(STORES.syncState, 'readwrite');
+    // Desktop discards its durable SQLite hint only after this transaction commits.
+    const transaction = db.transaction(STORES.syncState, 'readwrite', { durability: 'strict' });
     const done = transactionDone(transaction);
     markDirtyInTransaction(transaction, names, this.now());
     await done;

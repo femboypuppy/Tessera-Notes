@@ -19,7 +19,7 @@ body:
     id: version
     attributes:
       label: Tessera version
-      placeholder: 0.1.4
+      placeholder: 0.1.5
   - type: checkboxes
     id: checks
     attributes:
