@@ -49,8 +49,9 @@ two versions of the database. Move the workspace out of the synced folder and co
 Tessera server instead. See [The desktop app](./desktop#workspaces-are-folders).
 
 **Quick capture doesn't open.**
-Another app may already use <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>. Quit that app or
-change its shortcut, then restart Tessera.
+Check **Settings → Desktop → Quick capture** for a shortcut warning. Another app may already
+use <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>; try changing Tessera's shortcut there.
+On Wayland, try the [Quick capture command or tray menu](./desktop#quick-capture) instead.
 
 ## Import
 

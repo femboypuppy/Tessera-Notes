@@ -35,6 +35,31 @@ and Git for Windows refuses paths over 260 characters.
 Run one package with `pnpm --filter @tessera/<name> <script>`, for example
 `pnpm --filter @tessera/editor test`.
 
+## Diagnosing a Windows test worker abort
+
+If the full test suite on Windows 11 with Node 24 reports a worker exit with code
+`0xC0000409` ([#5](https://github.com/femboypuppy/Tessera-Notes/issues/5)), run it from
+PowerShell with Node's fatal-error reporting enabled:
+
+```powershell
+$reportDir = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $reportDir | Out-Null
+$previousOptions = $env:NODE_OPTIONS
+try {
+  $env:NODE_OPTIONS = '--report-on-fatalerror --report-exclude-env --report-exclude-network --report-dir="' + $reportDir + '"'
+  pnpm test
+} finally {
+  $env:NODE_OPTIONS = $previousOptions
+}
+Write-Host "Node reports (if any): $reportDir"
+```
+
+Use the full suite, not just the server project. The failure has occurred during worker shutdown
+after the tests passed. A native abort can exit before Node writes a report; if none appears,
+record the Node version, failed worker, exit code and whether teardown completed. If a report is
+written, share only relevant, redacted excerpts. It can still contain command-line arguments and
+local paths even though environment variables and network interfaces are excluded.
+
 ## Find something to work on
 
 - Issues labeled
