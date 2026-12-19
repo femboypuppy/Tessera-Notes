@@ -1,0 +1,26 @@
+name: v0.1.6 Wayland diagnostic
+
+on:
+  push:
+    branches: [dot/v016-wayland-diagnostic]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.desktop }} native Wayland
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [gnome, kde]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the released app with a disposable home and no X11 display
+        run: bash scripts/ci/v016-wayland-probe.sh "${{ matrix.desktop }}"
