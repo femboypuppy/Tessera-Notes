@@ -7,7 +7,7 @@
 # 3. docker: `docker.yml` pushes the multi-arch image to GHCR with the version tags.
 # 4. checksums: writes the updater's latest.json from the signed desktop bundles (when the
 #    TAURI_SIGNING_* secrets are set; it fails if a system has no signed bundle), then adds
-#    SHA256SUMS.txt for every asset.
+#    user-friendly labels and SHA256SUMS.txt, after removing standalone signature sidecars.
 # 5. publish: publishes the release. If anything fails, the draft stays for you to fix or delete.
 name: Release
 
@@ -102,6 +102,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare.outputs.release-id }}
         run: node scripts/release/github-release.ts updater-json --release-id "$RELEASE_ID"
+      - name: Label installers and remove embedded signature sidecars
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release-id }}
+        run: node scripts/release/github-release.ts tidy-assets --release-id "$RELEASE_ID"
       - name: SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
