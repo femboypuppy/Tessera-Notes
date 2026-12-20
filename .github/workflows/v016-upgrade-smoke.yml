@@ -1,0 +1,53 @@
+name: v0.1.6 installed Linux upgrade smoke
+
+on:
+  push:
+    branches: [dot/v016-upgrade-smoke]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Install Linux build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev webkit2gtk-driver xvfb xauth dbus-x11
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build exact v0.1.6 Linux installer and verify v0.1.5 baseline
+        shell: bash
+        run: |
+          git diff --exit-code 415ed1d8a995a8173b6c26c4c430870f9140d556 HEAD -- . ':!.github/workflows/v016-upgrade-smoke.yml' ':!scripts/ci/v016-upgrade-smoke.py'
+          rustup default stable
+          node scripts/release/github-release.ts verify-version --tag v0.1.6
+          (cd apps/desktop && pnpm exec tauri build --bundles deb)
+          base="$RUNNER_TEMP/tessera-upgrade"
+          mkdir -p "$base"/{v015,v016,home,config,data,cache}
+          curl --fail --location --silent --show-error --retry 2 -o "$base/v015.deb" https://github.com/femboypuppy/Tessera-Notes/releases/download/v0.1.5/Tessera_0.1.5_amd64.deb
+          (cd "$base" && echo 'e025f25f2cec1084eacb34bec82de4a6052846878f8ae18b6872816da3054af2  v015.deb' | sha256sum --check)
+          dpkg-deb -x "$base/v015.deb" "$base/v015"
+          packages=(apps/desktop/src-tauri/target/release/bundle/deb/Tessera_0.1.6_amd64.deb)
+          test "$(dpkg-deb -f "${packages[0]}" Version)" = 0.1.6
+          dpkg-deb -x "${packages[0]}" "$base/v016"
+      - name: Open a real v0.1.5 note in v0.1.6 and verify edits after restart
+        timeout-minutes: 7
+        run: |
+          base="$RUNNER_TEMP/tessera-upgrade"
+          export HOME="$base/home" XDG_CONFIG_HOME="$base/config" XDG_DATA_HOME="$base/data" XDG_CACHE_HOME="$base/cache"
+          export GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' dbus-run-session -- python3 scripts/ci/v016-upgrade-smoke.py "$base"
