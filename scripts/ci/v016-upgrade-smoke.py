@@ -104,9 +104,12 @@ def open_note(expected):
 wm = sp.Popen(["openbox"], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 try:
     with app("v015"):
-        click("Create an empty workspace")
+        # The submit label is white-on-filled color and OCR missed it. Submit the real form
+        # by pressing Enter in the recognized workspace-name input.
+        click("My workspace")
+        key("Return")
         locate("New page")
-        click("New page")
+        key("ctrl+n")
         time.sleep(1.5)
         type_text(title)
         key("Return")
