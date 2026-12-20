@@ -1,0 +1,77 @@
+name: Windows 11 worker abort diagnostic
+
+on:
+  push:
+    branches: [dot/v016-windows11-worker]
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Windows 11 with emulated x64 Node
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+      - name: Confirm and install on the intended runtime
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          pnpm exec node -e "console.log(process.version, process.platform, process.arch); if (process.arch !== 'x64' || process.version !== 'v24.24.0') process.exit(1)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm install --frozen-lockfile
+      - name: Full suite then bounded server-worker stress
+        shell: pwsh
+        run: |
+          $reportDir = Join-Path $env:RUNNER_TEMP ('tessera-node-reports-' + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $reportDir | Out-Null
+          $env:NODE_OPTIONS = '--report-on-fatalerror --report-exclude-env --report-exclude-network --report-dir="' + $reportDir + '"'
+          $workers = @()
+          $code = 0
+          try {
+            Write-Host "Full suite on Windows 11"
+            pnpm test
+            $code = $LASTEXITCODE
+            Write-Host "Full suite exit: $code"
+            if ($code -eq 0) {
+              $workers = @(1..2 | ForEach-Object {
+                Start-Job -ScriptBlock {
+                  $timer = [Diagnostics.Stopwatch]::StartNew()
+                  while ($timer.Elapsed.TotalSeconds -lt 900) {
+                    for ($i = 1; $i -le 40000; $i++) { $null = [Math]::Sqrt($i) }
+                  }
+                }
+              })
+              for ($attempt = 1; $attempt -le 12; $attempt++) {
+                Write-Host "Server suite with bounded CPU load: $attempt of 12"
+                pnpm exec vitest run --project server
+                $code = $LASTEXITCODE
+                Write-Host "Server suite exit: $code"
+                if ($code -ne 0) { break }
+              }
+            }
+          } finally {
+            if ($workers.Count) {
+              $workers | Stop-Job -ErrorAction SilentlyContinue
+              $workers | Remove-Job -Force -ErrorAction SilentlyContinue
+            }
+            $reports = @(Get-ChildItem -LiteralPath $reportDir -File -Filter 'report.*.json')
+            Write-Host "Fatal Node reports: $($reports.Count)"
+            foreach ($report in $reports) {
+              $data = Get-Content -LiteralPath $report.FullName -Raw | ConvertFrom-Json
+              Write-Host "Report flags: event=$($data.header.trigger), node=$($data.header.nodejsVersion), arch=$($data.header.arch)"
+            }
+            if ($code -eq 0 -and $reports.Count -gt 0) { $code = 1 }
+            Remove-Item -LiteralPath $reportDir -Recurse -Force
+          }
+          exit $code
