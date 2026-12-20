@@ -1,6 +1,6 @@
 {
   "name": "@tessera/docs",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "description": "The Tessera documentation site (VitePress) and the brand asset renderer.",
   "license": "MIT",
