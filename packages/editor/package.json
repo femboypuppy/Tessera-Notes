@@ -1,6 +1,6 @@
 {
   "name": "@tessera/editor",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "description": "Tessera block editor: TipTap on Yjs, implementing the canonical document schema.",
   "license": "MIT",
