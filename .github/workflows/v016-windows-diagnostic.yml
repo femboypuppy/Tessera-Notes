@@ -9,9 +9,11 @@ permissions:
 
 jobs:
   diagnose:
-    name: Windows full suite (one run)
+    name: Windows Server full suite (up to three attempts)
     runs-on: windows-2025
-    timeout-minutes: 18
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -19,25 +21,38 @@ jobs:
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version-file: .nvmrc
+          node-version: '24.24.0'
       - name: Install pinned dependencies
         run: pnpm install --frozen-lockfile
-      - name: Run the full suite with private fatal report collection
+      - name: Repeat the full suite with private fatal report collection
         shell: pwsh
         run: |
-          $reportDir = Join-Path $env:RUNNER_TEMP 'tessera-node-reports'
-          New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
+          $reportDir = Join-Path $env:RUNNER_TEMP ('tessera-node-reports-' + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $reportDir | Out-Null
           $env:NODE_OPTIONS = '--report-on-fatalerror --report-exclude-env --report-exclude-network --report-dir="' + $reportDir + '"'
           node --version
-          pnpm test
-          $code = $LASTEXITCODE
-          $reports = @(Get-ChildItem -LiteralPath $reportDir -File -Filter 'report.*.json')
-          Write-Host "Fatal Node reports: $($reports.Count)"
-          if ($reports.Count -gt 0) {
-            foreach ($report in $reports) {
-              $data = Get-Content -LiteralPath $report.FullName -Raw | ConvertFrom-Json
-              Write-Host "Report flags: event=$($data.header.trigger), node=$($data.header.nodejsVersion), arch=$($data.header.arch)"
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          $code = 0
+          try {
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              Write-Host "Full suite attempt $attempt of 3"
+              pnpm test
+              $code = $LASTEXITCODE
+              Write-Host "Full suite exit: $code"
+              $reports = @(Get-ChildItem -LiteralPath $reportDir -File -Filter 'report.*.json')
+              Write-Host "Fatal Node reports: $($reports.Count)"
+              if ($reports.Count -gt 0) {
+                foreach ($report in $reports) {
+                  $data = Get-Content -LiteralPath $report.FullName -Raw | ConvertFrom-Json
+                  Write-Host "Report flags: event=$($data.header.trigger), node=$($data.header.nodejsVersion), arch=$($data.header.arch)"
+                }
+              }
+              if ($code -ne 0 -or $reports.Count -gt 0) {
+                if ($code -eq 0) { $code = 1 }
+                break
+              }
             }
+          } finally {
+            Remove-Item -LiteralPath $reportDir -Recurse -Force
           }
-          Remove-Item -LiteralPath $reportDir -Recurse -Force
           exit $code
