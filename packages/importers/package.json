@@ -24,13 +24,13 @@
     "@tessera/ui": "workspace:*",
     "character-entities": "2.0.2",
     "dompurify": "3.5.1",
-    "fflate": "0.8.3",
-    "lucide-react": "1.48.0",
-    "papaparse": "5.7.0",
-    "react-router": "8.5.1",
+    "fflate": "0.8.4",
+    "lucide-react": "1.94.0",
+    "papaparse": "5.7.2",
+    "react-router": "8.5.5",
     "yaml": "2.9.1",
     "yjs": "13.6.33",
-    "zod": "4.6.6"
+    "zod": "4.6.7"
   },
   "peerDependencies": {
     "react": "^19.0.0",
@@ -41,12 +41,12 @@
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.7",
-    "@types/papaparse": "5.5.2",
-    "@types/react": "19.3.0",
+    "@types/papaparse": "5.5.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "fast-check": "4.10.2",
     "jsdom": "30.1.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }
