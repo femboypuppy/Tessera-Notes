@@ -2,7 +2,7 @@ name: Diagnostic memory profile #97
 on:
   push:
     branches: [dot/diagnostic-97-20261222]
-    paths: ['.github/workflows/diagnostic-memory-97.yml']
+    paths: ['.github/workflows/diagnostic-memory-97.yml', 'scripts/memory/diagnostic-97.ts']
 permissions:
   contents: read
 jobs:
