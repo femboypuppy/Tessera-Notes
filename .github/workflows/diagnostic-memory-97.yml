@@ -1,14 +1,14 @@
-name: Diagnostic memory plateau #97
+name: Diagnostic memory action isolation #97
 on:
   push:
-    branches: [dot/diagnostic-97-plateau-20261222]
+    branches: [dot/diagnostic-97-isolate-20261222]
     paths: ['.github/workflows/diagnostic-memory-97.yml', 'scripts/memory/diagnostic-97.ts']
 permissions:
   contents: read
 jobs:
   profile:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
