@@ -1,0 +1,61 @@
+name: Diagnostic Orca demo walkthrough #37
+on:
+  push:
+    branches: [dot/diagnostic-37-orca-20261222]
+    paths: ['.github/workflows/diagnostic-orca-37.yml', 'scripts/a11y/diagnostic-orca-37.ts']
+permissions:
+  contents: read
+jobs:
+  orca:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install browser and genuine reader
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng dbus-x11 at-spi2-core xdotool xvfb openbox
+          cat /etc/os-release
+          orca --version
+      - name: Test real Orca speech requests
+        run: |
+          mkdir -p reports/orca-37
+          export ORCA_LOG="$RUNNER_TEMP/tessera-orca-37.log"
+          xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- bash -e -c '
+            export NO_AT_BRIDGE=0 GTK_MODULES=atk-bridge
+            gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
+            openbox >/dev/null 2>&1 &
+            speech-dispatcher -d || true
+            orca --replace --debug --debug-file="$ORCA_LOG" >reports/orca-37/orca-start.log 2>&1 &
+            ORCA_PID=$!
+            trap "kill $ORCA_PID 2>/dev/null || true" EXIT
+            sleep 5
+            kill -0 "$ORCA_PID"
+            pnpm exec tsx scripts/a11y/diagnostic-orca-37.ts
+          '
+      - name: Upload speech request summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: orca-37-results
+          path: reports/orca-37/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload disposable released web build for NVDA verification
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: tessera-37-web
+          path: apps/web/dist/
+          if-no-files-found: warn
+          retention-days: 7
