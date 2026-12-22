@@ -181,7 +181,7 @@ try {
       const cdp = await context.newCDPSession(page);
       await page.goto(app.url);
       await page.getByRole('button', { name: /Open the demo workspace/ }).click();
-      await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Page title"]')?.value === SAMPLE_PAGE, null, { timeout: 60_000 });
+      await page.waitForFunction((expected) => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Page title"]')?.value === expected, SAMPLE_PAGE, { timeout: 60_000 });
       const samples: Sample[] = [];
       const snapshots: Record<number, Awaited<ReturnType<typeof snapshot>>> = {};
       const start = Date.now();
@@ -202,6 +202,8 @@ try {
           const sample = {minute:(Date.now()-start)/60_000,rounds,...await measure(page,cdp)};
           if (sample.screen !== SAMPLE_PAGE) throw new Error('Unexpected sample screen');
           samples.push(sample);
+          save();
+          console.log(JSON.stringify({mode,sample}));
           if (rounds === 15 || rounds === 60) snapshots[rounds] = await snapshot(cdp);
           save();
           const totals=snapshots[rounds]?.byType;
