@@ -187,7 +187,7 @@ try {
       const start = Date.now();
       const metadata = { mode, commit: process.env.GITHUB_SHA ?? execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(), node: process.version, pnpm: execFileSync('pnpm',['--version'],{encoding:'utf8'}).trim(), browser: browser.version() };
       const save = () => writeFileSync(path.join(OUT,mode+'.json'), JSON.stringify({metadata,samples,snapshots}, null, 2));
-      for (let index = 0; index < 60; index += 1) {
+      for (let index = 0; index < 240; index += 1) {
         const begin = Date.now();
         if (mode === 'editing') {
           await round(page,index);
@@ -197,20 +197,27 @@ try {
           await pause(Math.max(0,(timings[index] ?? 0)-(Date.now()-begin)));
         }
         const rounds = index+1;
-        if (rounds % 15 === 0) {
+        if (rounds === 15 || rounds % 30 === 0) {
           await open(page,SAMPLE_PAGE);
           const sample = {minute:(Date.now()-start)/60_000,rounds,...await measure(page,cdp)};
           if (sample.screen !== SAMPLE_PAGE) throw new Error('Unexpected sample screen');
           samples.push(sample);
           save();
           console.log(JSON.stringify({mode,sample}));
-          if (rounds === 15 || rounds === 60) snapshots[rounds] = await snapshot(cdp);
+          if ([15,60,120,180,240].includes(rounds)) snapshots[rounds] = await snapshot(cdp);
           save();
           const totals=snapshots[rounds]?.byType;
           console.log(JSON.stringify({mode,sample,codeBytes:totals?.code?.bytes,objectBytes:totals?.object?.bytes}));
         }
       }
-      const first=snapshots[15], last=snapshots[60];
+      const first=snapshots[15], last=snapshots[240];
+      const late = samples.filter(sample => sample.rounds >= 120);
+      const meanX=late.reduce((n,x)=>n+x.minute,0)/late.length;
+      const meanY=late.reduce((n,x)=>n+x.heapMB,0)/late.length;
+      const lateSlope=late.reduce((n,x)=>n+(x.minute-meanX)*(x.heapMB-meanY),0)/late.reduce((n,x)=>n+(x.minute-meanX)**2,0);
+      console.log(JSON.stringify({mode, lateSlopeMBPerMinute:lateSlope, sampleStart:late[0], sampleEnd:late.at(-1), totalMinutes:samples.at(-1)?.minute}));
+      const lateFirst=snapshots[120];
+      for(const key of ['code','object','array','closure','native']) console.log(mode, key, 'late delta bytes', (last.byType[key]?.bytes??0)-(lateFirst.byType[key]?.bytes??0));
       for (const key of new Set([...Object.keys(first.byType),...Object.keys(last.byType)])) {
         console.log(mode, key, 'delta bytes', (last.byType[key]?.bytes??0)-(first.byType[key]?.bytes??0));
       }
