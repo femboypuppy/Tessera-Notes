@@ -114,7 +114,7 @@ async function round(page: Page, index: number): Promise<void> {
 
 
 type Bucket = { count: number; bytes: number };
-type Snapshot = { snapshot: { meta: { node_fields: string[]; node_types: (string[] | string)[] } }; nodes: number[]; strings: string[] };
+type Snapshot = { snapshot: { meta: { node_fields: string[]; node_types: (string[] | string)[]; edge_fields: string[]; edge_types: (string[] | string)[] } }; nodes: number[]; edges: number[]; strings: string[] };
 
 async function snapshot(cdp: CDPSession) {
   const chunks: string[] = [];
@@ -150,7 +150,56 @@ async function snapshot(cdp: CDPSession) {
     if (type === 'object' && /^[A-Za-z_$][A-Za-z0-9_$ .<>/-]{0,80}$/.test(name)) add(byClass, name, size);
     else if (type === 'code') add(byClass, '(compiled code)', size);
   }
-  return { byType, byClass };
+  // Find short strong paths from the synthetic demo's heap root to the growing constructor classes.
+  // Do not export raw heap graphs, arbitrary string values or document contents.
+  const ef=parsed.snapshot.meta.edge_fields;
+  const edgeTypes=parsed.snapshot.meta.edge_types[ef.indexOf('type')];
+  const countIndex=fields.indexOf('edge_count');
+  const toIndex=ef.indexOf('to_node');
+  const nameEdge=ef.indexOf('name_or_index');
+  const typeEdge=ef.indexOf('type');
+  if(!Array.isArray(edgeTypes)||[countIndex,toIndex,nameEdge,typeEdge].some(x=>x<0)) throw new Error('Unsupported edge schema');
+  const count=parsed.nodes.length/fields.length;
+  const startOffsets=new Uint32Array(count+1);
+  for(let n=0;n<count;n++) startOffsets[n+1]=startOffsets[n]+parsed.nodes[n*fields.length+countIndex]*ef.length;
+  const parents=new Int32Array(count).fill(-1), via=new Int32Array(count).fill(-1), queue=new Uint32Array(count);
+  let head=0,tail=1; parents[0]=0;
+  while(head<tail){
+    const from=queue[head++];
+    for(let e=startOffsets[from];e<startOffsets[from+1];e+=ef.length){
+      if(edgeTypes[parsed.edges[e+typeEdge]]==='weak') continue;
+      const to=parsed.edges[e+toIndex]/fields.length;
+      if(parents[to]!==-1)continue;
+      parents[to]=from; via[to]=e; queue[tail++]=to;
+    }
+  }
+  const clean=(x:string)=>/^[A-Za-z0-9_$ .()<>/-]{1,80}$/.test(x)?x:'(other)';
+  function nodeLabel(n:number){
+    const offset=n*fields.length;
+    const type=types[parsed.nodes[offset+typeIndex]];
+    const name=type==='string'||type==='concatenated string'||type==='sliced string'?'(string)':clean(parsed.strings[parsed.nodes[offset+nameIndex]]??'');
+    return type+':'+name;
+  }
+  function edgeLabel(e:number){
+    const type=edgeTypes[parsed.edges[e+typeEdge]];
+    return type+':'+(type==='element'||type==='hidden'?'#':clean(parsed.strings[parsed.edges[e+nameEdge]]??''));
+  }
+  const paths:Record<string,Record<string,number>>=Object.create(null);
+  for(let n=1;n<count;n++){
+    const offset=n*fields.length;
+    const name=parsed.strings[parsed.nodes[offset+nameIndex]];
+    if(types[parsed.nodes[offset+typeIndex]]!=='object'||!['e','fi','J'].includes(name)||parents[n]===-1)continue;
+    let at=n; const pathParts=[nodeLabel(n)];
+    for(let depth=0;depth<10&&at>0;depth++){
+      const e=via[at]; const par=parents[at]; if(e<0||par<0)break;
+      pathParts.unshift(nodeLabel(par)+' --'+edgeLabel(e)+'-->');at=par;
+    }
+    const key=pathParts.join(' ');
+    const bucket=paths[name]??=Object.create(null);
+    bucket[key]=(bucket[key]??0)+1;
+  }
+  const retainingPaths=Object.fromEntries(Object.entries(paths).map(([name,bucket])=>[name,Object.entries(bucket).sort((a,b)=>b[1]-a[1]).slice(0,20)]));
+  return { byType, byClass, retainingPaths };
 }
 
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -170,10 +219,52 @@ async function control(page: Page) {
   await panelToggle.click();
 }
 
+async function setupScratch(page: Page) {
+  await sidebar(page).getByRole('button', { name: 'New page', exact: true }).first().click();
+  await focusIn(page,'Page title');
+  await page.keyboard.type('Isolation scratch');
+  await page.keyboard.press('Enter');
+  await focusIn(page,'Page content');
+}
+async function editScratch(page: Page) {
+  const box=page.getByRole('textbox',{name:'Page content'});
+  await box.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="Page content"]')?.textContent?.includes('Checking the exhibit'));
+  await page.keyboard.type('Checking the exhibit before the doors open. See ', {delay:10});
+  await page.keyboard.type('[[saturn');
+  await page.getByRole('listbox',{name:/link to a page/i}).waitFor();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('/to-do');
+  await page.getByRole('listbox',{name:'Insert a block'}).waitFor();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Dust the lunar module model',{delay:10});
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Charge the audio guides',{delay:10});
+  for(let n=0;n<3;n++) await page.keyboard.press('ControlOrMeta+z');
+  for(let n=0;n<3;n++) await page.keyboard.press('ControlOrMeta+Shift+z');
+}
+async function createTrash(page:Page,index:number){
+  await sidebar(page).getByRole('button',{name:'New page',exact:true}).first().click();
+  await focusIn(page,'Page title');
+  await page.keyboard.type('Isolation '+index,{delay:15});
+  await page.keyboard.press('Enter');
+  await focusIn(page,'Page content');
+  await page.getByRole('button',{name:'Page actions'}).click();
+  await page.getByRole('menuitem',{name:'Move to trash'}).click();
+  if(index%5===4){
+    await sidebar(page).getByRole('button',{name:'Trash'}).click();
+    await page.getByRole('button',{name:/^Empty trash/}).click();
+    await page.getByRole('alertdialog').getByRole('button',{name:/^(Empty trash|Delete)/}).click();
+    await page.getByRole('alertdialog').waitFor({state:'hidden'});
+  }
+}
 const timings: number[] = [];
 const app = await serveApp();
 try {
-  for (const mode of ['editing','control'] as const) {
+  for (const mode of ['edit-only','create-trash'] as const) {
     const browser = await chromium.launch();
     try {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -182,18 +273,19 @@ try {
       await page.goto(app.url);
       await page.getByRole('button', { name: /Open the demo workspace/ }).click();
       await page.waitForFunction((expected) => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Page title"]')?.value === expected, SAMPLE_PAGE, { timeout: 60_000 });
+      if (mode === 'edit-only') await setupScratch(page);
       const samples: Sample[] = [];
       const snapshots: Record<number, Awaited<ReturnType<typeof snapshot>>> = {};
       const start = Date.now();
       const metadata = { mode, commit: process.env.GITHUB_SHA ?? execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(), node: process.version, pnpm: execFileSync('pnpm',['--version'],{encoding:'utf8'}).trim(), browser: browser.version() };
       const save = () => writeFileSync(path.join(OUT,mode+'.json'), JSON.stringify({metadata,samples,snapshots}, null, 2));
-      for (let index = 0; index < 240; index += 1) {
+      for (let index = 0; index < 120; index += 1) {
         const begin = Date.now();
-        if (mode === 'editing') {
-          await round(page,index);
+        if (mode === 'edit-only') {
+          await editScratch(page);
           timings.push(Date.now()-begin);
         } else {
-          await control(page);
+          await createTrash(page,index);
           await pause(Math.max(0,(timings[index] ?? 0)-(Date.now()-begin)));
         }
         const rounds = index+1;
@@ -204,19 +296,20 @@ try {
           samples.push(sample);
           save();
           console.log(JSON.stringify({mode,sample}));
-          if ([15,60,120,180,240].includes(rounds)) snapshots[rounds] = await snapshot(cdp);
+          if ([15,60,120].includes(rounds)) snapshots[rounds] = await snapshot(cdp);
           save();
           const totals=snapshots[rounds]?.byType;
           console.log(JSON.stringify({mode,sample,codeBytes:totals?.code?.bytes,objectBytes:totals?.object?.bytes}));
+          if(mode === 'edit-only' && rounds !== 120) await open(page,'Isolation scratch');
         }
       }
-      const first=snapshots[15], last=snapshots[240];
-      const late = samples.filter(sample => sample.rounds >= 120);
+      const first=snapshots[15], last=snapshots[120];
+      const late = samples.filter(sample => sample.rounds >= 60);
       const meanX=late.reduce((n,x)=>n+x.minute,0)/late.length;
       const meanY=late.reduce((n,x)=>n+x.heapMB,0)/late.length;
       const lateSlope=late.reduce((n,x)=>n+(x.minute-meanX)*(x.heapMB-meanY),0)/late.reduce((n,x)=>n+(x.minute-meanX)**2,0);
       console.log(JSON.stringify({mode, lateSlopeMBPerMinute:lateSlope, sampleStart:late[0], sampleEnd:late.at(-1), totalMinutes:samples.at(-1)?.minute}));
-      const lateFirst=snapshots[120];
+      const lateFirst=snapshots[60];
       for(const key of ['code','object','array','closure','native']) console.log(mode, key, 'late delta bytes', (last.byType[key]?.bytes??0)-(lateFirst.byType[key]?.bytes??0));
       for (const key of new Set([...Object.keys(first.byType),...Object.keys(last.byType)])) {
         console.log(mode, key, 'delta bytes', (last.byType[key]?.bytes??0)-(first.byType[key]?.bytes??0));
