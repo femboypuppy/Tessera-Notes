@@ -20,13 +20,15 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Build disposable web demo independently
+        run: pnpm --filter @tessera/web build
       - name: Install browser and genuine reader
         run: |
           pnpm exec playwright install --with-deps chromium
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng dbus-x11 at-spi2-core xdotool xvfb openbox
           cat /etc/os-release
-          orca --version
+          dpkg-query -W orca speech-dispatcher at-spi2-core
       - name: Test real Orca speech requests
         run: |
           mkdir -p reports/orca-37
