@@ -37,6 +37,8 @@
     "allow-workspace-merge-conflict",
     "allow-doc-load",
     "allow-doc-store",
+    "allow-doc-sync-pending",
+    "allow-doc-sync-acknowledge",
     "allow-doc-compact",
     "allow-doc-delete",
     "allow-doc-list",

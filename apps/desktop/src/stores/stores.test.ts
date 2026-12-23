@@ -37,6 +37,35 @@ describe('TauriDocStore', () => {
     expect(await store.load('page:a')).toBeNull();
   });
 
+  it('replays a saved edit after reopening, without marking server updates', async () => {
+    const backend = new TauriBackend();
+    const store = await TauriDocStore.open(backend, WORKSPACE);
+    await store.storeUpdate('page:local', new Uint8Array([1]));
+    await store.storeRemoteUpdate('page:remote', new Uint8Array([2]));
+    await store.dispose();
+    const reopened = await TauriDocStore.open(backend, WORKSPACE);
+    const queued: string[] = [];
+    await expect(
+      reopened.replayPendingSync(async () => {
+        throw new Error('sync state unavailable');
+      }),
+    ).rejects.toThrow('sync state unavailable');
+    await reopened.replayPendingSync(async (names) => {
+      queued.push(...names);
+      // A newer change while the hint is being handed off must not be retired with the old one.
+      await reopened.storeUpdate('page:local', new Uint8Array([3]));
+    });
+    await reopened.replayPendingSync(async (names) => {
+      queued.push(...names);
+    });
+    await reopened.replayPendingSync(async (names) => {
+      queued.push(...names);
+    });
+    expect(queued).toEqual(['page:local', 'page:local']);
+    expect(await reopened.load('page:remote')).toEqual(new Uint8Array([2]));
+    await reopened.dispose();
+  });
+
   it('creates the folder on the first write only', async () => {
     const store = await TauriDocStore.open(new TauriBackend(), WORKSPACE);
     expect(store.status.exists).toBe(false);

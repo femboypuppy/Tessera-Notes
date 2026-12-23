@@ -14,6 +14,7 @@ import {
   mergeReportSchema,
   mirrorReportSchema,
   originEventSchema,
+  pendingSyncWriteSchema,
   prefsSchema,
   registryEntrySchema,
   registryItemSchema,
@@ -23,6 +24,7 @@ import {
   updateProgressSchema,
   workspaceStatusSchema,
   type MenuSpec,
+  type PendingSyncWrite,
 } from './protocol';
 
 /** The URL scheme that serves attachments (`src-tauri/src/protocol.rs`). */
@@ -260,11 +262,20 @@ export class TauriBackend implements DesktopBackend {
     return decodeUpdateFrame(toBytes(result));
   }
 
-  async storeUpdate(workspaceId: string, docName: string, update: Uint8Array) {
+  async storeUpdate(workspaceId: string, docName: string, update: Uint8Array, remote = false) {
     await callBinary('doc_store', update, {
       'x-tessera-workspace': workspaceId,
       'x-tessera-doc': docName,
+      'x-tessera-source': remote ? 'remote' : 'local',
     });
+  }
+
+  pendingSyncWrites(workspaceId: string) {
+    return call('doc_sync_pending', { workspaceId }, pendingSyncWriteSchema.array());
+  }
+
+  acknowledgeSyncWrites(workspaceId: string, observed: PendingSyncWrite[]) {
+    return call<void>('doc_sync_acknowledge', { workspaceId, observed });
   }
 
   async compactDoc(workspaceId: string, docName: string, upto: number, merged: Uint8Array) {

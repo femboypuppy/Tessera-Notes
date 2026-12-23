@@ -40,6 +40,8 @@ export interface SyncStatusInfo {
  */
 export interface SyncHandle {
   readonly docName: string;
+  /** True for an update received via this connection, not a local import or restore. */
+  isRemoteOrigin?(origin: unknown): boolean;
   getStatus(): SyncStatusInfo;
   onStatus(listener: (info: SyncStatusInfo) => void): () => void;
   /** Awareness (presence) for this doc. Always present, also when local-only. */

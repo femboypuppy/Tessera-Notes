@@ -45,6 +45,17 @@ type a thought and press <kbd>Enter</kbd>. It's added to your **Inbox** page.
 
 <Screenshot name="desktop/quick-capture" alt="The quick capture window" />
 
+On Linux Wayland, the global shortcut may not register. Check **Settings → Desktop → Quick
+capture** for a warning. If it is unavailable, run **Quick capture** from the command palette with
+Tessera open, or choose **Quick capture** from the Tessera tray menu if your desktop shows it.
+
+## Linux keyring
+
+Tessera uses your desktop's Secret Service keyring to remember sign-ins to a Tessera server. If
+Tessera reports that the keychain is unavailable, check that a Secret Service provider is running
+and its keyring is unlocked, then try signing in again. Your local workspace can still be opened
+offline.
+
 ## Links from other apps
 
 `tessera://open/<pageId>` links open a page in the desktop app, so you can link to your notes

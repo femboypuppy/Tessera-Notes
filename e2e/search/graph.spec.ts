@@ -48,10 +48,10 @@ test.describe('graph view', () => {
     const graph = page.getByRole('img', { name: /Graph view: 60 pages/ });
     await expect(graph).toBeVisible();
     await expect(graph.locator('canvas').first()).toBeVisible();
+    // The page list can render and settle before its links arrive. Wait for the link-complete
+    // seed fixture to settle so the node's position cannot come from the earlier unlinked graph.
+    await expect(page.getByRole('status').filter({ hasText: '60 pages · 94 links' })).toBeVisible();
     await settled(page);
-    await expect(
-      page.getByRole('status').filter({ hasText: /60 pages · \d+ links/ }),
-    ).toBeVisible();
     const target = pages.find((entry) => entry.title === 'Europa');
     if (!target) throw new Error('no Europa page');
     const { x, y } = await nodePosition(page, target.id);
