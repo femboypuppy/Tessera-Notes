@@ -54,6 +54,7 @@ describe('DeferredScroll', () => {
       .spyOn(editor.view, 'coordsAtPos')
       .mockReturnValue({ top: 700, bottom: 720, left: 10, right: 12 });
     // ProseMirror scrolls only when the DOM selection is in the editor (as it is while typing).
+    editor.view.focus();
     const text = editor.view.dom.querySelector('p')?.firstChild;
     if (text) document.getSelection()?.collapse(text, 1);
     editor.view.dispatch(editor.state.tr.insertText('!', 4).scrollIntoView());
