@@ -13,11 +13,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version-file: .nvmrc
-          cache: pnpm
+      - name: Install pinned JavaScript pnpm
+        run: |
+          npm install --global pnpm@11.9.0
+          node -e 'const p = require(process.argv[1]); if (p.version !== "11.9.0" || p.bin.pnpm !== "bin/pnpm.mjs") throw new Error("Unexpected pnpm package or entrypoint")' "$(npm root --global)/pnpm/package.json"
+          test "$(pnpm --version)" = "11.9.0"
       - name: Install dependencies and headed browser
         run: |
           pnpm install --frozen-lockfile
