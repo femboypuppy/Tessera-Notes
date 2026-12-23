@@ -98,6 +98,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}): void {
     createdAt: number;
     nextSeq: number;
     updates: Update[];
+    pendingSync?: Record<string, number>;
     assets: Record<string, Asset>;
   }
   interface State {
@@ -372,7 +373,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}): void {
     },
     'plugin:window|start_dragging': () => null,
     app_info: () => ({
-      version: '0.1.3',
+      version: '0.1.6',
       windowLabel: label,
       os,
       arch: 'x86_64',
@@ -576,9 +577,29 @@ export function installFakeTauri(options: FakeTauriOptions = {}): void {
       const db = createDb(workspaceId);
       const data = toBase64(bytes);
       db.updates.push({ seq: db.nextSeq, doc, data });
+      if (header(opts, 'x-tessera-source') === 'local') {
+        db.pendingSync ??= {};
+        db.pendingSync[doc] = db.nextSeq;
+      }
       db.nextSeq += 1;
       save();
       relay('desktop://doc-update', { workspaceId, docName: doc, update: data, origin: label });
+      return null;
+    },
+    doc_sync_pending: (args) => {
+      requireAttached(args.workspaceId);
+      const db = dbFor(String(args.workspaceId));
+      return Object.entries(db?.pendingSync ?? {}).map(([docName, seq]) => ({ docName, seq }));
+    },
+    doc_sync_acknowledge: (args) => {
+      requireAttached(args.workspaceId);
+      const db = dbFor(String(args.workspaceId));
+      if (db?.pendingSync) {
+        for (const { docName, seq } of args.observed as Array<{ docName: string; seq: number }>) {
+          if (db.pendingSync[docName] === seq) delete db.pendingSync[docName];
+        }
+        save();
+      }
       return null;
     },
     doc_compact: (_args, opts, payload) => {
@@ -596,7 +617,10 @@ export function installFakeTauri(options: FakeTauriOptions = {}): void {
     doc_delete: (args) => {
       requireAttached(args.workspaceId);
       const db = dbFor(String(args.workspaceId));
-      if (db) db.updates = db.updates.filter((update) => update.doc !== args.docName);
+      if (db) {
+        db.updates = db.updates.filter((update) => update.doc !== args.docName);
+        if (db.pendingSync) delete db.pendingSync[String(args.docName)];
+      }
       return null;
     },
     doc_list: (args) => {
@@ -712,7 +736,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}): void {
       return {
         configured: update?.configured ?? false,
         available: Boolean(update?.configured && update.version),
-        currentVersion: '0.1.3',
+        currentVersion: '0.1.6',
         version: update?.version ?? null,
         notes: update?.notes ?? null,
         date: null,

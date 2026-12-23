@@ -91,6 +91,7 @@ export interface ReleaseAsset {
   id: number;
   name: string;
   size: number;
+  label?: string | null;
 }
 
 export interface Release {
@@ -156,6 +157,25 @@ export function updaterPlatforms(fileName: string): string[] {
   return generic ? [`${os}-${arch}`, `${os}-${arch}-${installer}`] : [`${os}-${arch}-${installer}`];
 }
 
+/** Friendly display labels. The actual filenames stay stable for redirects and updates. */
+export function releaseAssetLabel(name: string): string | undefined {
+  if (name === 'latest.json') return 'Automatic update manifest (not an installer)';
+  if (name === 'SHA256SUMS.txt') return 'SHA-256 checksums (optional verification)';
+  if (name.endsWith('-setup.exe')) return 'Windows Setup (64-bit, recommended)';
+  if (name.endsWith('_aarch64.dmg')) return 'macOS installer (Apple silicon)';
+  if (name.endsWith('_x64.dmg')) return 'macOS installer (Intel)';
+  if (name.endsWith('.AppImage')) return 'Linux AppImage (64-bit, recommended)';
+  if (name.endsWith('.msi')) return 'Windows MSI (legacy installer and updates)';
+  if (name.endsWith('.deb')) return 'Linux DEB (Debian and Ubuntu)';
+  if (name.endsWith('.rpm')) return 'Linux RPM (Fedora and compatible distros)';
+  if (name.endsWith('_aarch64.app.tar.gz')) return 'macOS automatic updates (Apple silicon)';
+  if (name.endsWith('_x64.app.tar.gz')) return 'macOS automatic updates (Intel)';
+}
+
+function updaterAssetUrl(repo: string, tag: string, file: string): string {
+  return `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
+}
+
 export interface UpdaterManifest {
   version: string;
   notes: string;
@@ -177,7 +197,7 @@ export function buildUpdaterManifest(options: {
   const version = versionFromTag(options.tag);
   const platforms: UpdaterManifest['platforms'] = {};
   for (const { file, signature } of options.signatures) {
-    const url = `https://github.com/${options.repo}/releases/download/${encodeURIComponent(options.tag)}/${encodeURIComponent(file)}`;
+    const url = updaterAssetUrl(options.repo, options.tag, file);
     for (const platform of updaterPlatforms(file)) {
       if (platforms[platform]) {
         throw new Error(`Two updater bundles serve ${platform}: ${file} and another one.`);
@@ -335,7 +355,10 @@ export class GitHubReleases {
       });
     }
     const uploadUrl = release.upload_url.replace(/\{.*\}$/, '');
-    await this.request(`${uploadUrl}?name=${encodeURIComponent(name)}`, {
+    const query = new URLSearchParams({ name });
+    const label = releaseAssetLabel(name);
+    if (label) query.set('label', label);
+    await this.request(`${uploadUrl}?${query}`, {
       method: 'POST',
       headers: { 'content-type': contentType },
       body,
@@ -352,6 +375,16 @@ export class GitHubReleases {
     const release = await this.getRelease(id);
     const assets = await this.listAssets(id);
     const signatureAssets = assets.filter((asset) => asset.name.endsWith('.sig'));
+    const previousManifest = assets.find((asset) => asset.name === UPDATER_MANIFEST);
+    const signedNames = new Set(signatureAssets.map((asset) => asset.name));
+    const missingSidecars = assets.some(
+      (asset) => updaterPlatforms(asset.name).length && !signedNames.has(`${asset.name}.sig`),
+    );
+    // A rerun after tidying a draft may no longer have all the sidecars. Keep the complete,
+    // uploaded manifest rather than replacing it with one that strands an installation type.
+    if (previousManifest && missingSidecars) {
+      return this.readCompleteUpdaterManifest(release, assets, previousManifest);
+    }
     if (!signatureAssets.length) return null;
     const signatures: Array<{ file: string; signature: string }> = [];
     for (const asset of signatureAssets) {
@@ -359,7 +392,9 @@ export class GitHubReleases {
       if (!assets.some((candidate) => candidate.name === file)) {
         throw new Error(`${asset.name} has no ${file} next to it in the release.`);
       }
-      signatures.push({ file, signature: await this.text(asset) });
+      const signature = (await this.text(asset)).trim();
+      if (!signature) throw new Error(`${asset.name} has an empty signature.`);
+      signatures.push({ file, signature });
     }
     const { manifest, missing } = buildUpdaterManifest({
       tag: release.tag_name,
@@ -380,6 +415,84 @@ export class GitHubReleases {
       'application/json',
     );
     return manifest;
+  }
+
+  private async readCompleteUpdaterManifest(
+    release: Release,
+    assets: ReleaseAsset[],
+    manifestAsset: ReleaseAsset,
+  ): Promise<UpdaterManifest> {
+    const manifest = JSON.parse(await this.text(manifestAsset)) as UpdaterManifest;
+    const expected = new Map<string, ReleaseAsset>();
+    for (const asset of assets) {
+      for (const platform of updaterPlatforms(asset.name)) {
+        if (expected.has(platform)) throw new Error(`Duplicate updater bundle for ${platform}.`);
+        expected.set(platform, asset);
+      }
+    }
+    if (
+      manifest.version !== versionFromTag(release.tag_name) ||
+      !manifest.platforms ||
+      Object.keys(manifest.platforms).length !== expected.size ||
+      REQUIRED_UPDATER_PLATFORMS.some((platform) => !expected.has(platform))
+    ) {
+      throw new Error('The saved updater manifest does not cover this draft.');
+    }
+    const sidecars = new Map(assets.map((asset) => [asset.name, asset]));
+    const signatures = new Map<string, string>();
+    for (const [platform, asset] of expected) {
+      const entry = manifest.platforms[platform];
+      if (
+        entry?.url !== updaterAssetUrl(this.options.repo, release.tag_name, asset.name) ||
+        typeof entry.signature !== 'string' ||
+        !entry.signature.trim()
+      ) {
+        throw new Error(`The saved updater manifest has an invalid entry for ${platform}.`);
+      }
+      const sidecar = sidecars.get(`${asset.name}.sig`);
+      const previous = signatures.get(asset.name);
+      const signature = previous ?? (sidecar ? (await this.text(sidecar)).trim() : entry.signature);
+      if (entry.signature !== signature) {
+        throw new Error(`The saved updater signature does not match for ${platform}.`);
+      }
+      signatures.set(asset.name, signature);
+    }
+    return manifest;
+  }
+
+  /** Cleans only unpublished drafts, after embedding signatures and before checksums. */
+  async tidyDraftAssets(id: string): Promise<number> {
+    const release = await this.getRelease(id);
+    if (!release.draft) throw new Error('Refusing to tidy assets on a published release.');
+    const assets = await this.listAssets(id);
+    const names = new Set(assets.map((asset) => asset.name));
+    const sidecars = assets.filter(({ name }) => {
+      if (!name.endsWith('.sig')) return false;
+      const bundle = name.slice(0, -4);
+      return names.has(bundle) && updaterPlatforms(bundle).length > 0;
+    });
+    if (sidecars.length) {
+      const manifestAsset = assets.find((asset) => asset.name === UPDATER_MANIFEST);
+      if (!manifestAsset)
+        throw new Error('No updater manifest; keeping the standalone signatures.');
+      await this.readCompleteUpdaterManifest(release, assets, manifestAsset);
+    }
+    for (const asset of assets) {
+      const label = releaseAssetLabel(asset.name);
+      if (label && label !== asset.label) {
+        await this.request(`/repos/${this.options.repo}/releases/assets/${asset.id}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ label }),
+        });
+      }
+    }
+    for (const asset of sidecars) {
+      await this.request(`/repos/${this.options.repo}/releases/assets/${asset.id}`, {
+        method: 'DELETE',
+      });
+    }
+    return sidecars.length;
   }
 
   /** Computes SHA256SUMS.txt over every other asset and (re)uploads it. Returns its contents. */
@@ -456,6 +569,11 @@ async function main(): Promise<number> {
       }
       return 0;
     }
+    case 'tidy-assets': {
+      const count = await client().tidyDraftAssets(values['release-id'] ?? '');
+      console.info(`Removed ${count} embedded signature sidecar(s) from the draft.`);
+      return 0;
+    }
     case 'checksums': {
       const text = await client().uploadChecksums(values['release-id'] ?? '');
       process.stdout.write(text);
@@ -468,7 +586,7 @@ async function main(): Promise<number> {
     }
     default:
       console.error(
-        'Usage: github-release.ts verify-version|draft|updater-json|checksums|publish [options]',
+        'Usage: github-release.ts verify-version|draft|updater-json|tidy-assets|checksums|publish [options]',
       );
       return 2;
   }

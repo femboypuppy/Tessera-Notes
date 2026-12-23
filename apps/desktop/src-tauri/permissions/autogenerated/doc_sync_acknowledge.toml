@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-doc-sync-acknowledge"
+description = "Enables the doc_sync_acknowledge command without any pre-configured scope."
+commands.allow = ["doc_sync_acknowledge"]
+
+[[permission]]
+identifier = "deny-doc-sync-acknowledge"
+description = "Denies the doc_sync_acknowledge command without any pre-configured scope."
+commands.deny = ["doc_sync_acknowledge"]

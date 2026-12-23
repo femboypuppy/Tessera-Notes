@@ -6,6 +6,12 @@ import { z } from 'zod';
  * two halves of the app and bugs, before bad data reaches the UI.
  */
 
+export const pendingSyncWriteSchema = z.object({
+  docName: z.string(),
+  seq: z.number().int().positive(),
+});
+export type PendingSyncWrite = z.infer<typeof pendingSyncWriteSchema>;
+
 export const cloudProviderSchema = z.enum([
   'dropbox',
   'icloud',

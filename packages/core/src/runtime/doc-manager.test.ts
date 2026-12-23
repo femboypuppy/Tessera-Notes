@@ -108,6 +108,57 @@ describe('DocManager', () => {
     await docs.dispose();
   });
 
+  it('distinguishes server updates from locally imported Yjs state and keeps retries dirty', async () => {
+    const backing = new MemoryDocStore();
+    const localWrite = vi.fn(backing.storeUpdate.bind(backing));
+    const remoteWrite = vi.fn(backing.storeUpdate.bind(backing));
+    const local = new LocalSyncProvider();
+    const origin = {};
+    const docs = manager(
+      {
+        load: backing.load.bind(backing),
+        storeUpdate: localWrite,
+        storeRemoteUpdate: remoteWrite,
+        compact: backing.compact.bind(backing),
+        delete: backing.delete.bind(backing),
+        list: backing.list.bind(backing),
+      },
+      {
+        syncProvider: {
+          id: 'test',
+          getStatus: () => local.getStatus(),
+          onStatus: () => () => undefined,
+          connect: (name, doc) => ({
+            ...local.connect(name, doc),
+            isRemoteOrigin: (source: unknown) => source === origin,
+          }),
+        },
+        onError: () => undefined,
+      },
+    );
+    const handle = await docs.load('page:p1');
+    const remote = new Y.Doc();
+    const imported = new Y.Doc();
+    remote.getText('remote').insert(0, 'from server');
+    imported.getText('import').insert(0, 'from file');
+    Y.applyUpdate(handle.doc, Y.encodeStateAsUpdate(remote), origin);
+    expect(remoteWrite).toHaveBeenCalledTimes(1);
+    expect(localWrite).not.toHaveBeenCalled();
+    localWrite.mockRejectedValueOnce(new Error('disk busy'));
+    Y.applyUpdate(handle.doc, Y.encodeStateAsUpdate(imported), 'import');
+    await docs.flush();
+    expect(localWrite).toHaveBeenCalledTimes(2);
+    expect(remoteWrite).toHaveBeenCalledTimes(1);
+    const saved = new Y.Doc();
+    const state = await backing.load('page:p1');
+    if (!state) throw new Error('Expected persisted document');
+    Y.applyUpdate(saved, state);
+    expect(saved.getText('remote').toString()).toBe('from server');
+    expect(saved.getText('import').toString()).toBe('from file');
+    await docs.dispose();
+    for (const doc of [remote, imported, saved]) doc.destroy();
+  });
+
   it('syncs two managers over one backend like two tabs', async () => {
     const backend = new MemoryDocStoreBackend();
     const tabA = manager(new MemoryDocStore(backend));
