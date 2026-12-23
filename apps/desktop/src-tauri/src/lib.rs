@@ -225,6 +225,8 @@ pub fn run() {
             commands::workspace_merge_conflict,
             commands::doc_load,
             commands::doc_store,
+            commands::doc_sync_pending,
+            commands::doc_sync_acknowledge,
             commands::doc_compact,
             commands::doc_delete,
             commands::doc_list,

@@ -10,7 +10,7 @@
 
 use crate::error::{Error, Result};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -68,9 +68,19 @@ pub struct MergeReport {
     pub assets: usize,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingSyncWrite {
+    pub doc_name: String,
+    pub seq: i64,
+}
+
 pub struct WorkspaceDb {
     conn: Connection,
 }
+
+const MARK_PENDING_SYNC: &str = "INSERT INTO pending_doc_sync (doc, seq) VALUES (?1, ?2)
+    ON CONFLICT(doc) DO UPDATE SET seq = excluded.seq";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -81,6 +91,10 @@ CREATE TABLE IF NOT EXISTS updates (
   created_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS updates_by_doc ON updates (doc, seq);
+CREATE TABLE IF NOT EXISTS pending_doc_sync (
+  doc TEXT PRIMARY KEY NOT NULL,
+  seq INTEGER NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS assets (
   id TEXT PRIMARY KEY,
   name TEXT,
@@ -229,14 +243,47 @@ impl WorkspaceDb {
     }
 
     /// Appends one update. Durable when it returns (`synchronous = FULL`).
-    pub fn store(&self, doc: &str, data: &[u8]) -> Result<i64> {
+    pub fn store(&self, doc: &str, data: &[u8], remote: bool) -> Result<i64> {
         if data.is_empty() {
             return Err(Error::Invalid("empty update".into()));
         }
-        self.conn
-            .prepare_cached("INSERT INTO updates (doc, data, created_at) VALUES (?1, ?2, ?3)")?
+        let tx = self.conn.unchecked_transaction()?;
+        tx.prepare_cached("INSERT INTO updates (doc, data, created_at) VALUES (?1, ?2, ?3)")?
             .execute(params![doc, data, now_ms()])?;
-        Ok(self.conn.last_insert_rowid())
+        let seq = tx.last_insert_rowid();
+        if !remote {
+            tx.prepare_cached(MARK_PENDING_SYNC)?
+                .execute(params![doc, seq])?;
+        }
+        tx.commit()?;
+        Ok(seq)
+    }
+
+    pub fn pending_sync_writes(&self) -> Result<Vec<PendingSyncWrite>> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT doc, seq FROM pending_doc_sync ORDER BY doc")?;
+        let rows = statement.query_map([], |row| {
+            Ok(PendingSyncWrite {
+                doc_name: row.get(0)?,
+                seq: row.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Retires only the observed hints: a racing local write gets its own, higher sequence.
+    pub fn acknowledge_sync_writes(&self, observed: &[PendingSyncWrite]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut statement =
+                tx.prepare_cached("DELETE FROM pending_doc_sync WHERE doc = ?1 AND seq = ?2")?;
+            for write in observed {
+                statement.execute(params![write.doc_name, write.seq])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Replaces the rows of `doc` up to `upto` with `merged`, keeping later rows.
@@ -258,9 +305,11 @@ impl WorkspaceDb {
     }
 
     pub fn delete_doc(&self, doc: &str) -> Result<usize> {
-        Ok(self
-            .conn
-            .execute("DELETE FROM updates WHERE doc = ?1", [doc])?)
+        let tx = self.conn.unchecked_transaction()?;
+        let deleted = tx.execute("DELETE FROM updates WHERE doc = ?1", [doc])?;
+        tx.execute("DELETE FROM pending_doc_sync WHERE doc = ?1", [doc])?;
+        tx.commit()?;
+        Ok(deleted)
     }
 
     #[cfg(test)]
@@ -334,7 +383,7 @@ impl WorkspaceDb {
         let tx = self.conn.unchecked_transaction()?;
         let mut report = MergeReport::default();
         {
-            let mut docs = std::collections::BTreeSet::new();
+            let mut docs = std::collections::BTreeMap::new();
             let mut read =
                 source.prepare("SELECT doc, data, created_at FROM updates ORDER BY seq")?;
             let mut write =
@@ -349,10 +398,15 @@ impl WorkspaceDb {
             for row in rows {
                 let (doc, data, created_at) = row?;
                 write.execute(params![doc, data, created_at])?;
-                docs.insert(doc);
+                docs.insert(doc, tx.last_insert_rowid());
                 report.updates += 1;
             }
             report.docs = docs.len();
+            // The chosen conflict copy may contain local edits not yet seen by the server.
+            let mut pending = tx.prepare_cached(MARK_PENDING_SYNC)?;
+            for (doc, seq) in docs {
+                pending.execute(params![doc, seq])?;
+            }
             let has_assets: bool = source
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'assets'",
@@ -460,10 +514,10 @@ mod tests {
         let dir = temp();
         let db = WorkspaceDb::create(dir.path(), JournalMode::Delete, "ws1", "A").unwrap();
         assert_eq!(db.load("page:a").unwrap(), (0, vec![]));
-        db.store("page:a", &[1, 2]).unwrap();
-        db.store("page:a", &[3]).unwrap();
-        db.store("page:b", &[4]).unwrap();
-        db.store("ws:ws1", &[5]).unwrap();
+        db.store("page:a", &[1, 2], false).unwrap();
+        db.store("page:a", &[3], false).unwrap();
+        db.store("page:b", &[4], false).unwrap();
+        db.store("ws:ws1", &[5], false).unwrap();
         let (max, updates) = db.load("page:a").unwrap();
         assert!(max >= 2);
         assert_eq!(updates, vec![vec![1, 2], vec![3]]);
@@ -472,20 +526,100 @@ mod tests {
             db.list_docs("").unwrap(),
             vec!["page:a", "page:b", "ws:ws1"]
         );
-        assert!(db.store("page:a", &[]).is_err());
+        assert!(db.store("page:a", &[], false).is_err());
         assert_eq!(db.delete_doc("page:a").unwrap(), 2);
         assert_eq!(db.load("page:a").unwrap().1.len(), 0);
+    }
+
+    #[test]
+    fn local_sync_hint_survives_reopen_and_stale_acknowledgment() {
+        let dir = temp();
+        let db = WorkspaceDb::create(dir.path(), JournalMode::Wal, "ws1", "A").unwrap();
+        let first = db.store("page:a", &[1], false).unwrap();
+        db.store("page:remote", &[2], true).unwrap();
+        drop(db);
+
+        let db = WorkspaceDb::open(dir.path(), JournalMode::Wal, Some("ws1")).unwrap();
+        let pending = db.pending_sync_writes().unwrap();
+        assert_eq!(
+            pending,
+            vec![PendingSyncWrite {
+                doc_name: "page:a".into(),
+                seq: first
+            }]
+        );
+        assert_eq!(db.load("page:a").unwrap().1, vec![vec![1]]);
+        assert_eq!(db.load("page:remote").unwrap().1, vec![vec![2]]);
+
+        let next = db.store("page:a", &[3], false).unwrap();
+        db.store("page:a", &[4], true).unwrap();
+        db.acknowledge_sync_writes(&pending).unwrap();
+        let pending = db.pending_sync_writes().unwrap();
+        assert_eq!(
+            pending,
+            vec![PendingSyncWrite {
+                doc_name: "page:a".into(),
+                seq: next
+            }]
+        );
+        db.acknowledge_sync_writes(&pending).unwrap();
+        assert!(db.pending_sync_writes().unwrap().is_empty());
+
+        db.store("page:a", &[5], false).unwrap();
+        db.delete_doc("page:a").unwrap();
+        assert!(db.pending_sync_writes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn opens_pre_hint_database_without_touching_existing_updates() {
+        let dir = temp();
+        let db = WorkspaceDb::create(dir.path(), JournalMode::Delete, "ws1", "A").unwrap();
+        db.store("page:a", &[1], false).unwrap();
+        // The layout prior to this release had the same format version and no pending table.
+        db.conn
+            .execute_batch("DROP TABLE pending_doc_sync;")
+            .unwrap();
+        drop(db);
+
+        let db = WorkspaceDb::open(dir.path(), JournalMode::Delete, Some("ws1")).unwrap();
+        assert_eq!(db.load("page:a").unwrap().1, vec![vec![1]]);
+        assert!(db.pending_sync_writes().unwrap().is_empty());
+        let seq = db.store("page:a", &[2], false).unwrap();
+        assert_eq!(
+            db.pending_sync_writes().unwrap(),
+            vec![PendingSyncWrite {
+                doc_name: "page:a".into(),
+                seq
+            }]
+        );
+        assert_eq!(db.load("page:a").unwrap().1, vec![vec![1], vec![2]]);
+    }
+
+    #[test]
+    fn failed_hint_write_rolls_back_document_update() {
+        let dir = temp();
+        let db = WorkspaceDb::create(dir.path(), JournalMode::Wal, "ws1", "A").unwrap();
+        db.conn
+            .execute_batch(
+                "CREATE TRIGGER reject_hint BEFORE INSERT ON pending_doc_sync
+             BEGIN SELECT RAISE(ABORT, 'no pending hint'); END;",
+            )
+            .unwrap();
+        assert!(db.store("page:a", &[1], false).is_err());
+        assert_eq!(db.load("page:a").unwrap(), (0, vec![]));
+        assert!(db.pending_sync_writes().unwrap().is_empty());
+        assert!(db.store("page:a", &[2], true).is_ok());
     }
 
     #[test]
     fn compaction_keeps_updates_stored_after_the_read() {
         let dir = temp();
         let db = WorkspaceDb::create(dir.path(), JournalMode::Wal, "ws1", "A").unwrap();
-        db.store("page:a", &[1]).unwrap();
-        db.store("page:a", &[2]).unwrap();
+        db.store("page:a", &[1], false).unwrap();
+        db.store("page:a", &[2], false).unwrap();
         let (upto, _) = db.load("page:a").unwrap();
         // Stored while the caller was merging.
-        db.store("page:a", &[3]).unwrap();
+        db.store("page:a", &[3], false).unwrap();
         db.compact("page:a", upto, &[12]).unwrap();
         let (_, updates) = db.load("page:a").unwrap();
         assert_eq!(updates.len(), 2);
@@ -518,7 +652,7 @@ mod tests {
     fn merges_a_conflicted_copy() {
         let dir = temp();
         let db = WorkspaceDb::create(dir.path(), JournalMode::Delete, "ws1", "A").unwrap();
-        db.store("page:a", &[1]).unwrap();
+        db.store("page:a", &[1], false).unwrap();
         // A sync client left a second copy that has an edit this one lacks.
         let copy = dir.path().join("tessera (conflicted copy).db");
         std::fs::copy(dir.path().join(DB_FILE), &copy).unwrap();
@@ -547,6 +681,11 @@ mod tests {
         assert_eq!(db.load("page:b").unwrap().1, vec![vec![9]]);
         assert_eq!(db.load("page:a").unwrap().1.len(), 2);
         assert!(db.asset("img").unwrap().is_some());
+        let pending = db.pending_sync_writes().unwrap();
+        assert_eq!(pending.len(), 2);
+        for entry in pending {
+            assert_eq!(entry.seq, db.load(&entry.doc_name).unwrap().0);
+        }
     }
 
     #[test]
