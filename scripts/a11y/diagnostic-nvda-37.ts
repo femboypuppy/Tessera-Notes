@@ -19,6 +19,18 @@ page.setDefaultTimeout(10000);
 const results: Array<{name:string;outcome?:unknown;error?:string;focus?:unknown;speech:unknown[]}>=[];
 let started=false;
 try {
+  await page.addInitScript(() => {
+    const trace: Array<Record<string, unknown>> = [];
+    Object.defineProperty(window, '__readerEscapeTrace', {value:trace});
+    document.addEventListener('keydown', event => {
+      if(event.key!=='Escape') return;
+      const target = event.target instanceof Element ? event.target : null;
+      const entry = {key:event.key, target:target?.tagName, label:target?.getAttribute('aria-label'),
+        role:target?.getAttribute('role'), trusted:event.isTrusted, defaultPrevented:event.defaultPrevented};
+      trace.push(entry);
+      queueMicrotask(() => {entry.defaultPrevented=event.defaultPrevented;});
+    }, true);
+  });
   await page.goto(app.url); await page.bringToFront();
   await nvda.start(); started=true;
   const meta={commit:process.env.GITHUB_SHA,os:process.platform,reader:nvda.name,readerVersion:nvda.version,browser:browser.version()};
@@ -30,6 +42,29 @@ try {
     for(let i=0;i<30;i++){if(await checkFocus(target))return 'keyboard Tab';await nvda.press('Tab'); await pause(200)}
     await target.focus(); await pause(800);
     return 'programmatic setup focus; keyboard route not verified';
+  }
+  async function escapeTrace() {
+    return page.evaluate(()=> (window as unknown as {__readerEscapeTrace:unknown[]}).__readerEscapeTrace.slice());
+  }
+  async function escapeDiagnostic(target:Locator) {
+    await target.waitFor();
+    const attempts: Array<{method:string;visible:boolean;events:unknown[];focus:unknown;speech:unknown}>=[];
+    async function attempt(method:string,press:()=>Promise<unknown>) {
+      const before=(await escapeTrace()).length;
+      await nvda.clearSpokenPhraseLog();
+      await press(); await pause(900);
+      const visible=await target.isVisible();
+      attempts.push({method,visible,events:(await escapeTrace()).slice(before),focus:await focus(),speech:await nvda.spokenPhraseLog()});
+      return visible;
+    }
+    let open=await attempt('Actual NVDA Escape (auto mode)',()=>nvda.press('Escape'));
+    if(open) open=await attempt('Actual NVDA second Escape',()=>nvda.press('Escape'));
+    if(open) open=await attempt('Actual NVDA pass-next-key Escape',async()=>{
+      await nvda.perform(nvda.keyboardCommands.ignoreNextKeyCombination);
+      await nvda.press('Escape');
+    });
+    if(open) open=await attempt('Playwright Escape diagnostic control (not real-reader key)',()=>page.keyboard.press('Escape'));
+    return {dismissed:!open,attempts};
   }
   async function phase(name:string,action:()=>Promise<unknown>){
     await nvda.clearSpokenPhraseLog();
@@ -69,13 +104,24 @@ try {
     await pause(600);return 'typed [[saturn';
   });
   await phase('Wikilink arrow and Escape',async()=>{
-    await nvda.press('ArrowDown');await pause(500);await nvda.press('Escape');
-    await page.getByRole('listbox',{name:/link to a page/i}).waitFor({state:'hidden'});return 'arrow and Escape';
+    await nvda.press('ArrowDown');await pause(500);return escapeDiagnostic(page.getByRole('listbox',{name:/link to a page/i}));
   });
   await phase('Projects database',async()=>{
     await tree.getByRole('treeitem',{name:'Projects',exact:true}).click();
     const group=page.locator('section[data-group-key]').first();await group.waitFor();
     const control=group.getByRole('button').first();await control.waitFor();await control.focus();await pause(600);await nvda.press('Tab');return 'navigation setup click/programmatic group focus then Tab';
+  });
+  await phase('Database card focus',async()=>{
+    const card=page.locator('[data-card-id][role=button]').first();await card.waitFor();
+    const route=await tabTo(card); await pause(600);
+    return {route,cardName:await card.getAttribute('aria-label'),visibleTitle:(await card.innerText()).split('\n')[0]};
+  });
+  await phase('Database card activation and close',async()=>{
+    const card=page.locator('[data-card-id][role=button]').first();
+    if(!await checkFocus(card))throw new Error('Card not focused');
+    await nvda.press('Enter');const dialog=page.getByRole('dialog');await dialog.waitFor();
+    const title=await dialog.getAttribute('aria-label');await pause(600);
+    return {title,dialogVisible:true,escape:await escapeDiagnostic(dialog)};
   });
   await phase('Palette label',async()=>{
     await nvda.press('Control+k');const dialog=page.getByRole('dialog',{name:/command palette/i});await dialog.waitFor();
@@ -88,8 +134,7 @@ try {
     return 'confirmed full gagarin query';
   });
   await phase('Palette arrows and Escape',async()=>{
-    await nvda.press('ArrowDown');await pause(500);await nvda.press('ArrowUp');await pause(500);await nvda.press('Escape');
-    await page.getByRole('dialog',{name:/command palette/i}).waitFor({state:'hidden'});return 'arrow and Escape';
+    await nvda.press('ArrowDown');await pause(500);await nvda.press('ArrowUp');await pause(500);return escapeDiagnostic(page.getByRole('dialog',{name:/command palette/i}));
   });
   if(!results.some(r=>r.speech.some(s=>/Page content|Insert a block|Saturn|Command palette|Open the demo workspace/i.test(String(s)))))throw new Error('No matching actual NVDA phrases; real-reader verification not established');
 } finally {try{if(started)await nvda.stop()}finally{await browser.close();app.stop()}}
