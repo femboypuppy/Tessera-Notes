@@ -100,7 +100,88 @@ interface Entry {
  * - Closing waits for pending writes; reopening a closing doc waits for the close to finish, so a
  *   reload never misses a write.
  */
+/** Temporary #97 diagnostics only. Weak registries must not pin documents or UndoManagers. */
+type Diagnostic97Global = typeof globalThis & {
+  __tesseraDiag97?: () => unknown;
+  __tesseraDiag97RegisterUndo?: (manager: Y.UndoManager) => void;
+};
+
 export class DocManager {
+  private diagnosticSerial = 0;
+  private diagnosticDocs: Array<{ ref: WeakRef<Y.Doc>; serial: number; kind: DocKind }> = [];
+  private diagnosticUndo: Array<WeakRef<Y.UndoManager>> = [];
+  private diagnosticSeenUndo = new WeakSet<Y.UndoManager>();
+
+  private installDiagnostic97(): void {
+    // WeakRef prevents the global hook from keeping a prior workspace alive.
+    const ref = new WeakRef(this);
+    const target = globalThis as Diagnostic97Global;
+    target.__tesseraDiag97 = () => ref.deref()?.diagnostic97() ?? null;
+    target.__tesseraDiag97RegisterUndo = (manager) => {
+      const current = ref.deref();
+      if (!current || current.diagnosticSeenUndo.has(manager)) return;
+      current.diagnosticSeenUndo.add(manager);
+      current.diagnosticUndo.push(new WeakRef(manager));
+    };
+  }
+
+  private diagnostic97() {
+    // No contents, page identifiers, title strings, URLs, or raw heap dumps are exported.
+    // These are numeric counts from the live structures, sampled after the original heap check.
+    const open = new Map([...this.entries.values()].map((entry) => [entry.doc, entry]));
+    const undo = new Map<Y.Doc, { managers: number; undo: number; redo: number }>();
+    this.diagnosticUndo = this.diagnosticUndo.filter((weak) => {
+      const manager = weak.deref();
+      if (!manager) return false;
+      const stats = undo.get(manager.doc) ?? { managers: 0, undo: 0, redo: 0 };
+      stats.managers += 1;
+      stats.undo += manager.undoStack.length;
+      stats.redo += manager.redoStack.length;
+      undo.set(manager.doc, stats);
+      return true;
+    });
+    const docs: Array<Record<string, unknown>> = [];
+    this.diagnosticDocs = this.diagnosticDocs.filter(({ ref, serial, kind }) => {
+      const doc = ref.deref();
+      if (!doc) return false;
+      const entry = open.get(doc);
+      let items = 0, deadItems = 0, kept = 0, keptDeleted = 0, redone = 0;
+      let gc = 0, deletedTextLength = 0, deletedTypes = 0;
+      for (const structs of doc.store.clients.values()) {
+        for (const struct of structs) {
+          if (!(struct instanceof Y.Item)) { gc += 1; continue; }
+          items += 1;
+          if (struct.deleted) {
+            deadItems += 1;
+            if (struct.content instanceof Y.ContentString) deletedTextLength += struct.length;
+            if (struct.content instanceof Y.ContentType) deletedTypes += 1;
+          }
+          if (struct.keep) {
+            kept += 1;
+            if (struct.deleted) keptDeleted += 1;
+          }
+          if (struct.redone !== null) redone += 1;
+        }
+      }
+      const pages = doc.share.get('pages');
+      const deleted = doc.share.get('deletedPages');
+      const workspace = kind === 'workspace' ? {
+        livePages: pages instanceof Y.Map ? pages.size : null,
+        pageKeysIncludingDeleted: pages instanceof Y.Map ? pages._map.size : null,
+        permanentDeletionRecords: deleted instanceof Y.Map ? deleted.size : null,
+      } : {};
+      docs.push({
+        serial, kind, open: Boolean(entry), refs: entry?.refs ?? 0,
+        pending: entry?.pending.size ?? 0, failed: entry?.failed.length ?? 0,
+        clients: doc.store.clients.size, items, deadItems, kept, keptDeleted, redone,
+        gc, deletedTextLength, deletedTypes,
+        ...undo.get(doc), ...workspace,
+      });
+      return true;
+    });
+    return { opened: this.diagnosticSerial, open: this.entries.size, closing: this.closing.size, docs };
+  }
+
   private readonly entries = new Map<string, Entry>();
   private readonly closing = new Map<string, Promise<void>>();
   private readonly options: Required<
@@ -113,6 +194,7 @@ export class DocManager {
   constructor(options: DocManagerOptions) {
     this.options = { releaseDelayMs: 5000, compactAfterUpdates: 200, ...options };
     this.user = options.getUser?.() ?? null;
+    this.installDiagnostic97();
   }
 
   acquirePageDoc(pageId: string): DocHandle {
@@ -255,6 +337,9 @@ export class DocManager {
     })();
     entry.whenLoaded.catch(() => undefined);
     this.entries.set(docName, entry);
+    this.diagnosticDocs.push({
+      ref: new WeakRef(doc), serial: ++this.diagnosticSerial, kind: entry.kind,
+    });
     return entry;
   }
 

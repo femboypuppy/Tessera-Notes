@@ -129,6 +129,10 @@ export const HistoryGuard = Extension.create({
             yUndoPluginKey.getState(view.state) as { undoManager?: UndoManagerLike } | undefined
           )?.undoManager;
           if (!undoManager) return {};
+          // Temporary diagnostic only: register a WeakRef in the active DocManager probe.
+          (globalThis as typeof globalThis & {
+            __tesseraDiag97RegisterUndo?: (manager: Y.UndoManager) => void;
+          }).__tesseraDiag97RegisterUndo?.(undoManager as Y.UndoManager);
           const sanitize = () => {
             const binding = (
               ySyncPluginKey.getState(view.state) as { binding?: BindingLike } | undefined
