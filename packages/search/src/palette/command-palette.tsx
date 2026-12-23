@@ -724,9 +724,15 @@ export default function CommandPalette() {
   const { open, initialQuery, session } = usePaletteState();
   const wide = useMediaQuery('(min-width: 1024px)');
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? undefined : paletteStore.close())}>
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : paletteStore.cancel())}>
       <DialogContent
         showClose={false}
+        onCloseAutoFocus={(event) => {
+          // No DialogTrigger lives beside this global overlay. Only cancellation returns focus;
+          // choosing a result can navigate, open another dialog, or focus a different control.
+          event.preventDefault();
+          paletteStore.restoreFocus();
+        }}
         aria-describedby={undefined}
         className={cn(
           'top-[10vh] h-[min(560px,80vh)] max-h-[80vh] p-0',
