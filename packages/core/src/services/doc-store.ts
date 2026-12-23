@@ -24,6 +24,10 @@ import * as Y from 'yjs';
 export interface DocStore {
   load(docName: string): Promise<Uint8Array | null>;
   storeUpdate(docName: string, update: Uint8Array): Promise<void>;
+  /** Saves a server update without scheduling it for upload. */
+  storeRemoteUpdate?(docName: string, update: Uint8Array): Promise<void>;
+  /** Hands off locally committed sync hints to the sync store before a background pass. */
+  replayPendingSync?(markDirty: (names: string[]) => Promise<void>): Promise<void>;
   compact(docName: string): Promise<void>;
   delete(docName: string): Promise<void>;
   /** Doc names starting with `prefix` (all docs when omitted), sorted. */

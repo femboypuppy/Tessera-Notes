@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-doc-sync-pending"
+description = "Enables the doc_sync_pending command without any pre-configured scope."
+commands.allow = ["doc_sync_pending"]
+
+[[permission]]
+identifier = "deny-doc-sync-pending"
+description = "Denies the doc_sync_pending command without any pre-configured scope."
+commands.deny = ["doc_sync_pending"]

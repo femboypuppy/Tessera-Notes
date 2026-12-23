@@ -3,7 +3,6 @@ import { parseDocName, workspaceDocName, type AssetStore, type DocStore } from '
 import * as Y from 'yjs';
 import type { ServerApi } from '../client/api';
 import { ServerApiError } from '../client/errors';
-import { IndexedDbDocStore } from '../stores/doc-store';
 import type { OutboxItem, SyncStateRecord, SyncStateStore } from '../stores/sync-state';
 import { serverDocName } from './doc-names';
 import type { HocuspocusSyncProvider } from './hocuspocus-provider';
@@ -150,6 +149,8 @@ export class BackgroundReplicator {
     const { api, workspaceId, syncState, docStore, provider } = this.options;
     await this.drainOutbox();
     if (this.stopped) return;
+    await docStore.replayPendingSync?.((names) => syncState.markDirty(names));
+    if (this.stopped) return;
 
     const [serverDocs, states, localNames] = await Promise.all([
       api.docs(workspaceId),
@@ -241,7 +242,7 @@ export class BackgroundReplicator {
     doc.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin === LOAD_ORIGIN) return;
       writes.push(
-        docStore instanceof IndexedDbDocStore
+        docStore.storeRemoteUpdate
           ? docStore.storeRemoteUpdate(docName, update)
           : docStore.storeUpdate(docName, update),
       );

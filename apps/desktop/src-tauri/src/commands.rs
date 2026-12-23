@@ -598,6 +598,11 @@ pub async fn doc_store(app: AppHandle, webview: Webview, request: Request<'_>) -
     let workspace_id = header(&request, "x-tessera-workspace")?;
     let doc_name = header(&request, "x-tessera-doc")?;
     validate::doc_name(&doc_name)?;
+    let remote = match header(&request, "x-tessera-source")?.as_str() {
+        "local" => false,
+        "remote" => true,
+        _ => return Err(Error::Invalid("invalid x-tessera-source".into())),
+    };
     let bytes = std::sync::Arc::new(body(&request)?);
     let handle = app.clone();
     let (ws_id, doc, stored) = (workspace_id.clone(), doc_name.clone(), bytes.clone());
@@ -606,7 +611,7 @@ pub async fn doc_store(app: AppHandle, webview: Webview, request: Request<'_>) -
         let ws = state.workspaces.get(&ws_id)?;
         ws.write(
             |id| state.workspace_created(&handle, id),
-            |db| db.store(&doc, &stored),
+            |db| db.store(&doc, &stored, remote),
         )
     })
     .await?;
@@ -621,6 +626,40 @@ pub async fn doc_store(app: AppHandle, webview: Webview, request: Request<'_>) -
         let _ = app.emit("desktop://doc-update", event);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn doc_sync_pending(
+    app: AppHandle,
+    workspace_id: String,
+) -> Result<Vec<crate::db::PendingSyncWrite>> {
+    blocking(move || {
+        let ws = state(&app).workspaces.get(&workspace_id)?;
+        Ok(ws
+            .read(crate::db::WorkspaceDb::pending_sync_writes)?
+            .unwrap_or_default())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn doc_sync_acknowledge(
+    app: AppHandle,
+    workspace_id: String,
+    observed: Vec<crate::db::PendingSyncWrite>,
+) -> Result<()> {
+    for write in &observed {
+        validate::doc_name(&write.doc_name)?;
+        if write.seq <= 0 {
+            return Err(Error::Invalid("invalid document sequence".into()));
+        }
+    }
+    blocking(move || {
+        let ws = state(&app).workspaces.get(&workspace_id)?;
+        ws.read(|db| db.acknowledge_sync_writes(&observed))?;
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
