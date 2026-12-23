@@ -181,6 +181,7 @@ export class HocuspocusSyncProvider implements SyncProvider {
     return {
       docName,
       awareness,
+      isRemoteOrigin: (origin) => origin === provider,
       getStatus: () => entry.status,
       onStatus: (listener) => {
         entry.listeners.add(listener);

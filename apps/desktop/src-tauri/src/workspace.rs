@@ -622,12 +622,12 @@ mod tests {
         let mut created = Vec::new();
         ws.write(
             |id| created.push(id.to_string()),
-            |db| db.store("page:a", &[1]),
+            |db| db.store("page:a", &[1], false),
         )
         .unwrap();
         ws.write(
             |id| created.push(id.to_string()),
-            |db| db.store("page:a", &[2]),
+            |db| db.store("page:a", &[2], false),
         )
         .unwrap();
         assert_eq!(created, vec!["ws1"]);
@@ -705,7 +705,8 @@ mod tests {
         let workspaces = Workspaces::default();
         let ws = attach(&workspaces, "ws1", dir.path());
         assert!(ws.mirror_begin().is_err(), "no folder yet");
-        ws.write(|_| {}, |db| db.store("ws:ws1", &[1])).unwrap();
+        ws.write(|_| {}, |db| db.store("ws:ws1", &[1], false))
+            .unwrap();
         let root = dir.path().join(MIRROR_DIR);
         ws.mirror_begin().unwrap();
         assert!(ws.mirror_write("Apollo.md", b"# Apollo").unwrap());
@@ -745,7 +746,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let workspaces = Workspaces::default();
         let ws = attach(&workspaces, "ws1", dir.path());
-        ws.write(|_| {}, |db| db.store("ws:ws1", &[1])).unwrap();
+        ws.write(|_| {}, |db| db.store("ws:ws1", &[1], false))
+            .unwrap();
         let root = dir.path().join(MIRROR_DIR);
         ws.mirror_begin().unwrap();
         ws.mirror_write("Apollo.md", b"# Apollo").unwrap();
@@ -785,7 +787,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let workspaces = Workspaces::default();
         let ws = attach(&workspaces, "ws1", dir.path());
-        ws.write(|_| {}, |db| db.store("page:a", &[1])).unwrap();
+        ws.write(|_| {}, |db| db.store("page:a", &[1], false))
+            .unwrap();
         ws.read(|db| db.checkpoint()).unwrap();
         std::fs::copy(dir.path().join(DB_FILE), dir.path().join("tessera 2.db")).unwrap();
         assert_eq!(ws.status().unwrap().conflicts, vec!["tessera 2.db"]);
