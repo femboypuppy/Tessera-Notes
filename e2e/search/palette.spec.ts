@@ -2,6 +2,46 @@ import { expect, test } from '@playwright/test';
 import { newPage, openPalette, openWorkspace, palette, seed, whenIndexed, write } from './helpers';
 
 test.describe('command palette', () => {
+  test('returns focus to Search or the editor when dismissed', async ({ page }) => {
+    await openWorkspace(page);
+    const search = page
+      .getByRole('navigation', { name: 'Sidebar' })
+      .getByRole('button', { name: /^Search/ });
+    await search.click();
+    await expect(palette(page).getByRole('combobox')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(palette(page)).toBeHidden();
+    await expect(search).toBeFocused();
+
+    await newPage(page, 'Focus return');
+    await page.keyboard.press('Enter');
+    const editor = page.getByRole('textbox', { name: 'Page content' });
+    await expect(editor).toBeFocused();
+    await openPalette(page);
+    await page.keyboard.press('Escape');
+    await expect(palette(page)).toBeHidden();
+    await expect(editor).toBeFocused();
+
+    // Toggling with the shortcut is a cancellation too.
+    await openPalette(page);
+    await page.keyboard.press('ControlOrMeta+K');
+    await expect(palette(page)).toBeHidden();
+    await expect(editor).toBeFocused();
+  });
+
+  test('returns focus to a Projects card after cancellation', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /Open the demo workspace/ }).click();
+    await page.getByRole('treeitem', { name: 'Projects', exact: true }).click();
+    const card = page.locator('[data-card-id][role="button"]').first();
+    await card.focus();
+    await expect(card).toBeFocused();
+    await openPalette(page);
+    await page.keyboard.press('Escape');
+    await expect(palette(page)).toBeHidden();
+    await expect(card).toBeFocused();
+  });
+
   test('opens with Mod+K, finds a page by title and opens it', async ({ page }) => {
     await openWorkspace(page);
     await seed(page, 40, 3);
