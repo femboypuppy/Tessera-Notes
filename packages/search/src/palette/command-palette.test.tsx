@@ -18,6 +18,60 @@ afterEach(async () => {
 });
 
 describe('CommandPalette', () => {
+  it('restores a focused opener on dismissal but not on selection', async () => {
+    const test = await setup();
+    test.renderInApp(
+      <>
+        <button type="button">Search opener</button>
+        <main id="main" tabIndex={-1}>
+          <button type="button">Destination</button>
+        </main>
+        <CommandPalette />
+      </>,
+    );
+    const opener = screen.getByRole('button', { name: 'Search opener' });
+    const destination = screen.getByRole('button', { name: 'Destination' });
+    test.ctx.commands.register({
+      id: 'test.focus',
+      title: 'Focus destination',
+      run: () => {
+        window.setTimeout(() => destination.focus(), 0);
+      },
+    });
+    opener.focus();
+    act(() => paletteStore.open());
+    const input = await screen.findByRole('combobox', { name: 'Command palette' });
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+
+    act(() => paletteStore.open('>focus destination'));
+    const option = await screen.findByRole('option', { name: /Focus destination/ });
+    fireEvent.click(option);
+    await waitFor(() => expect(paletteStore.getState().open).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(destination));
+  });
+
+  it('focuses main when the original control is no longer focusable', async () => {
+    const test = await setup();
+    test.renderInApp(
+      <>
+        <button type="button">Search opener</button>
+        <main id="main" tabIndex={-1}>
+          Page
+        </main>
+        <CommandPalette />
+      </>,
+    );
+    const opener = screen.getByRole('button', { name: 'Search opener' });
+    opener.focus();
+    act(() => paletteStore.open());
+    const input = await screen.findByRole('combobox', { name: 'Command palette' });
+    opener.setAttribute('disabled', '');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
+  });
+
   it('finds pages by title and text, and opens one with the keyboard', async () => {
     const test = await setup();
     const launch = test.ctx.workspace.createPage({ title: 'Launch checklist' });
