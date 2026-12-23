@@ -1,0 +1,62 @@
+name: Diagnostic native VoiceOver walkthrough #37
+on:
+  push:
+    branches: [dot/diagnostic-37-voiceover-native-20261223]
+    paths: ['.github/workflows/diagnostic-reader-37.yml', 'scripts/a11y/diagnostic-reader-37.ts']
+permissions:
+  contents: read
+jobs:
+  voiceover:
+    runs-on: macos-15
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies and headed browser
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium
+      - name: Check GUI and set up actual VoiceOver on disposable runner
+        shell: bash
+        run: |
+          mkdir -p reports/voiceover-37-followup
+          set -o pipefail
+          {
+            sw_vers
+            stat -f '%Su' /dev/console
+            test -x /System/Library/CoreServices/VoiceOver.app/Contents/MacOS/VoiceOver
+            tool="$RUNNER_TEMP/tessera-voiceover-reader"
+            mkdir -p "$tool"
+            printf '%s\n' '{"name":"tessera-voiceover-diagnostic","private":true,"dependencies":{"@guidepup/guidepup":"0.41.0","@guidepup/setup":"0.30.0"}}' > "$tool/package.json"
+            pushd "$tool"
+            npm install --no-audit --no-fund
+            SIP_STATUS="$(csrutil status)"
+            echo "$SIP_STATUS"
+            # Never disable SIP. If enabled/unknown, use already granted automation permissions.
+            if [[ "$SIP_STATUS" == *"status: disabled."* ]]; then
+              ./node_modules/.bin/guidepup setup --ci
+            else
+              ./node_modules/.bin/guidepup setup --ci --macos-ignore-tcc-db
+            fi
+            ./node_modules/.bin/guidepup install voiceover
+            popd
+            echo "GUIDEPUP_TOOL_DIR=$tool" >> "$GITHUB_ENV"
+          } 2>&1 | tee reports/voiceover-37-followup/setup.log
+      - name: Capture native VoiceOver speech and focus events
+        env:
+          READER_KIND: voiceover
+        run: pnpm exec tsx scripts/a11y/diagnostic-reader-37.ts
+      - name: Upload VoiceOver diagnostic result (including unsupported setup)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: voiceover-37-followup-results
+          path: reports/voiceover-37-followup/
+          if-no-files-found: warn
+          retention-days: 7
