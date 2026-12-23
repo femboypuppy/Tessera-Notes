@@ -124,7 +124,6 @@ const SortableCard = memo(function SortableCard({
         'data-card-id': row.id,
         'aria-roledescription': undefined,
         role: 'button',
-        'aria-label': displayTitle(row.title),
         onClick: () => open('peek'),
         onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
           if (event.key === 'Enter' && event.target === event.currentTarget) {
