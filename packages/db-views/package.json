@@ -33,7 +33,7 @@
     "@tessera/core": "workspace:*",
     "@tessera/ui": "workspace:*",
     "lucide-react": "1.48.0",
-    "papaparse": "5.7.0",
+    "papaparse": "5.7.1",
     "yjs": "13.6.33",
     "zod": "4.6.6"
   },
