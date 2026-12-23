@@ -76,9 +76,8 @@ export async function startServerSync(
   replicator.start();
   offs.push(() => replicator.stop());
 
-  // Stores other than IndexedDB can't mark changed docs in their own transactions: mark them
-  // from the provider instead (at most every few seconds per doc).
-  if (!(docStore instanceof IndexedDbDocStore)) {
+  // For stores without durable sync tracking, fall back to marking from the provider.
+  if (!(docStore instanceof IndexedDbDocStore) && !docStore.replayPendingSync) {
     const lastMarked = new Map<string, number>();
     provider.setLocalChangeHandler((docName) => {
       const now = Date.now();

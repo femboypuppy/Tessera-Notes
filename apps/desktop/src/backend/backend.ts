@@ -7,6 +7,7 @@ import type {
   MenuSpec,
   MergeReport,
   MirrorReport,
+  PendingSyncWrite,
   Prefs,
   PrefsPatch,
   RegistryEntry,
@@ -71,7 +72,14 @@ export interface DesktopBackend {
   mergeConflict(workspaceId: string, fileName: string): Promise<MergeReport>;
 
   loadDoc(workspaceId: string, docName: string): Promise<{ maxSeq: number; updates: Uint8Array[] }>;
-  storeUpdate(workspaceId: string, docName: string, update: Uint8Array): Promise<void>;
+  storeUpdate(
+    workspaceId: string,
+    docName: string,
+    update: Uint8Array,
+    remote?: boolean,
+  ): Promise<void>;
+  pendingSyncWrites(workspaceId: string): Promise<PendingSyncWrite[]>;
+  acknowledgeSyncWrites(workspaceId: string, observed: PendingSyncWrite[]): Promise<void>;
   compactDoc(workspaceId: string, docName: string, upto: number, merged: Uint8Array): Promise<void>;
   deleteDoc(workspaceId: string, docName: string): Promise<void>;
   listDocs(workspaceId: string, prefix: string): Promise<string[]>;
