@@ -1,0 +1,92 @@
+name: Diagnostic Orca concise dialog description A-B #37
+on:
+  push:
+    branches: [dot/diagnostic-37-orca-description-20261226]
+    paths: ['.github/workflows/diagnostic-reader-37.yml', 'scripts/a11y/diagnostic-reader-37.ts']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  orca:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install exact dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Candidate focused regression tests
+        run: |
+          pnpm exec vitest run packages/search/src/palette/command-palette.test.tsx packages/search/src/i18n/registration.test.ts
+          pnpm --filter @tessera/search typecheck
+      - name: Install browser and genuine Orca on disposable runner
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng dbus-x11 at-spi2-core xdotool xvfb openbox
+          dpkg-query -W orca speech-dispatcher at-spi2-core
+      - name: Download exact main baseline production build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: web-dist
+          run-id: 51808045618
+          github-token: ${{ github.token }}
+          path: baseline-dist
+      - name: Capture actual Orca A-B in fresh sessions on same runner
+        shell: bash
+        run: |
+          export READER_KIND=orca
+          mkdir -p reports/orca-37-followup/{baseline,candidate}
+          run_reader() {
+            local port="$2"
+            export READER_RUN="$1" ORCA_LOG="$RUNNER_TEMP/tessera-orca-$1.log" READER_APP_URL="http://localhost:$port"
+            pnpm --filter @tessera/web exec vite preview --port "$port" --strictPort >"reports/orca-37-followup/$1/server.log" 2>&1 &
+            server=$!
+            for i in {1..30}; do curl -fsS "$READER_APP_URL/" >/dev/null && break; sleep 1; done
+            curl -fsS "$READER_APP_URL/" >/dev/null || { kill "$server" || true; return 1; }
+            xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- bash -e -c '
+              export NO_AT_BRIDGE=0 GTK_MODULES=atk-bridge
+              gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
+              openbox >/dev/null 2>&1 &
+              speech-dispatcher -d || true
+              orca --replace --debug --debug-file="$ORCA_LOG" >"reports/orca-37-followup/$READER_RUN/orca-start.log" 2>&1 &
+              ORCA_PID=$!
+              trap "kill $ORCA_PID 2>/dev/null || true" EXIT
+              sleep 5
+              kill -0 "$ORCA_PID"
+              pnpm exec tsx scripts/a11y/diagnostic-reader-37.ts
+            '
+            result=$?
+            kill "$server" 2>/dev/null || true
+            wait "$server" 2>/dev/null || true
+            grep -Ei 'SPEECH OUTPUT|SPEECH DISPATCHER.*Speaking|SPEAKING:|SPEECH MANAGER.*Speak' "$ORCA_LOG" >"reports/orca-37-followup/$READER_RUN/speech-only.log" || true
+            echo "$READER_RUN diagnostic_exit=$result"
+            return "$result"
+          }
+          test -f baseline-dist/apps/web/dist/index.html
+          mkdir -p apps/web/dist
+          cp -a baseline-dist/apps/web/dist/. apps/web/dist/
+          set +e
+          run_reader baseline 4173
+          baseline_result=$?
+          set -e
+          pnpm --filter @tessera/web build
+          set +e
+          run_reader candidate 4174
+          candidate_result=$?
+          set -e
+          test "$baseline_result" = 0 && test "$candidate_result" = 0
+      - name: Upload observations
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: orca-37-description-ab-results
+          path: reports/orca-37-followup/
+          if-no-files-found: warn
+          retention-days: 7
