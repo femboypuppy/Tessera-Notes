@@ -11,6 +11,7 @@ import {
   cn,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogTitle,
   Kbd,
   KeyCombo,
@@ -733,7 +734,6 @@ export default function CommandPalette() {
           event.preventDefault();
           paletteStore.restoreFocus();
         }}
-        aria-describedby={undefined}
         className={cn(
           'top-[10vh] h-[min(560px,80vh)] max-h-[80vh] p-0',
           wide ? 'max-w-[min(58rem,calc(100vw-2rem))]' : 'max-w-2xl',
@@ -742,6 +742,8 @@ export default function CommandPalette() {
         <VisuallyHidden>
           <DialogTitle>{t('palette')}</DialogTitle>
         </VisuallyHidden>
+        {/* Explicit concise description prevents readers from treating the entire preview as dialog instructions. */}
+        <DialogDescription className="sr-only">{t('paletteDescription')}</DialogDescription>
         <PaletteBody key={session} initialQuery={initialQuery} open={open} />
       </DialogContent>
     </Dialog>

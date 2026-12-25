@@ -13,6 +13,8 @@ export const en = {
 
   // Palette
   palette: 'Command palette',
+  paletteDescription:
+    'Search pages or commands. Use the arrow keys to navigate, Enter to open, or Escape to close.',
   palettePlaceholder: 'Search pages or type a command…',
   paletteCommandPlaceholder: 'Type a command…',
   groupRecent: 'Recent',
