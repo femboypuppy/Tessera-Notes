@@ -1,0 +1,55 @@
+name: Diagnostic Orca onboarding and palette speech #37
+on:
+  push:
+    branches: [dot/diagnostic-37-orca-speech-20261226]
+    paths: ['.github/workflows/diagnostic-reader-37.yml', 'scripts/a11y/diagnostic-reader-37.ts']
+permissions:
+  contents: read
+jobs:
+  orca:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install browser and genuine Orca on disposable runner
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng dbus-x11 at-spi2-core xdotool xvfb openbox
+          cat /etc/os-release
+          dpkg-query -W orca speech-dispatcher at-spi2-core
+      - name: Capture actual Orca speech and focus events
+        run: |
+          mkdir -p reports/orca-37-followup
+          export READER_KIND=orca
+          export ORCA_LOG="$RUNNER_TEMP/tessera-orca-37-followup.log"
+          xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- bash -e -c '
+            export NO_AT_BRIDGE=0 GTK_MODULES=atk-bridge
+            gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
+            openbox >/dev/null 2>&1 &
+            speech-dispatcher -d || true
+            orca --replace --debug --debug-file="$ORCA_LOG" >reports/orca-37-followup/orca-start.log 2>&1 &
+            ORCA_PID=$!
+            trap "kill $ORCA_PID 2>/dev/null || true" EXIT
+            sleep 5
+            kill -0 "$ORCA_PID"
+            pnpm exec tsx scripts/a11y/diagnostic-reader-37.ts
+          '
+      - name: Upload Orca diagnostic result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: orca-37-speech-results
+          path: reports/orca-37-followup/
+          if-no-files-found: warn
+          retention-days: 7
+
