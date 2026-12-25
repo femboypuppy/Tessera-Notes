@@ -1,10 +1,11 @@
-name: Diagnostic native VoiceOver walkthrough #37
+name: Diagnostic native VoiceOver first-Tab #37
 on:
   push:
     branches: [dot/diagnostic-37-voiceover-native-20261223]
     paths: ['.github/workflows/diagnostic-reader-37.yml', 'scripts/a11y/diagnostic-reader-37.ts']
 permissions:
   contents: read
+  actions: read
 jobs:
   voiceover:
     runs-on: macos-15-intel
@@ -51,10 +52,29 @@ jobs:
             popd
             echo "GUIDEPUP_TOOL_DIR=$tool" >> "$GITHUB_ENV"
           } 2>&1 | tee reports/voiceover-37-followup/setup.log
+      - name: Download exact main production build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: web-dist
+          run-id: 51402912571
+          github-token: ${{ github.token }}
+          path: ci-web-dist
       - name: Capture native VoiceOver speech and focus events
         env:
           READER_KIND: voiceover
-        run: pnpm exec tsx scripts/a11y/diagnostic-reader-37.ts
+          READER_FIRST_TAB_ONLY: '1'
+          READER_APP_URL: http://localhost:4173
+        shell: bash
+        run: |
+          test -f ci-web-dist/apps/web/dist/index.html
+          mkdir -p apps/web/dist reports/voiceover-37-followup
+          cp -a ci-web-dist/apps/web/dist/. apps/web/dist/
+          pnpm --filter @tessera/web exec vite preview --port 4173 --strictPort >reports/voiceover-37-followup/server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://localhost:4173/ >/dev/null && break; sleep 1; done
+          curl -fsS http://localhost:4173/ >/dev/null
+          pnpm exec tsx scripts/a11y/diagnostic-reader-37.ts
       - name: Upload VoiceOver diagnostic result (including unsupported setup)
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

@@ -109,7 +109,7 @@ let reader: Driver | undefined;
 let started = false;
 try {
   reader = await createDriver();
-  app = await serveApp();
+  app = await serveApp(process.env.READER_APP_URL);
   browser = await chromium.launch({ headless: false, args: ['--force-renderer-accessibility'] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(12000);
@@ -190,12 +190,12 @@ try {
   const tree = sidebar.getByRole('tree', { name: 'Pages' });
   const welcome = tree.getByRole('treeitem', { name: 'Welcome to Tessera', exact: true });
   const demo = page.getByRole('button', { name: /Open the demo workspace/ });
-  await phase('Onboarding demo button focus', async () => ({ inputRoute: await tabTo(demo), expectedSpeech: 'Open the demo workspace' }));
+  const demoFocus = await phase('Onboarding demo button focus', async () => ({ inputRoute: await tabTo(demo), expectedSpeech: 'Open the demo workspace' }));
   if (reader.readFocused) await phase('Onboarding explicit VoiceOver focus read', async () => {
     await reader!.readFocused!();
     return { inputRoute: 'reader command: move cursor to keyboard focus', expectedSpeech: 'Open the demo workspace' };
   });
-  await phase('Onboarding native VoiceOver activation', async () => {
+  const activation = await phase('Onboarding native VoiceOver activation', async () => {
     const route = await ensureFocus(demo);
     if (!reader!.act || !reader!.readFocused || !reader!.cursorText) throw new Error('VoiceOver native action unavailable');
     await reader!.readFocused();
@@ -205,6 +205,41 @@ try {
     await welcome.waitFor();
     return { inputRoute: route + ', native VoiceOver default action', detail: { cursor, demoOpened: true } };
   });
+  if (process.env.READER_FIRST_TAB_ONLY === '1') {
+    if (demoFocus.error || demoFocus.outcome?.inputRoute.includes('programmatic') || activation.error) {
+      throw new Error('Native onboarding setup did not complete; no click or focus recovery attempted');
+    }
+    const title = page.getByRole('textbox', { name: 'Page title' });
+    await title.waitFor();
+    if (await title.inputValue() !== 'Welcome to Tessera') throw new Error('Welcome title not loaded');
+    await page.locator('main#main').waitFor();
+    const skip = page.getByRole('link', { name: 'Skip to content' });
+    await phase('First-run settled workspace before Tab', async () => ({ inputRoute: 'observe only, no click or focus', detail: { title: await title.inputValue() } }));
+    const first = await phase('First-run native Tab', async () => {
+      await reader!.press('Tab');
+      await pause(500);
+      return { inputRoute: 'targeted native Tab, no fallback', expectedSpeech: 'Skip to content', detail: { skipFocused: await active(skip) } };
+    });
+    if (!first.error && await active(skip)) {
+      await phase('First-run skip action', async () => {
+        const cursorBefore = await reader!.cursorText?.();
+        if (/Skip to content/i.test(cursorBefore ?? '') && reader!.act) {
+          await reader!.act();
+          await pause(500);
+          return { inputRoute: 'native VoiceOver default action', detail: { cursorBefore, mainFocused: await page.locator('main#main').evaluate(el => el === document.activeElement) } };
+        }
+        await reader!.press('Enter');
+        await pause(500);
+        return { inputRoute: 'targeted native Enter (cursor mismatch), no fallback', detail: { cursorBefore, mainFocused: await page.locator('main#main').evaluate(el => el === document.activeElement) } };
+      });
+      if (await page.locator('main#main').evaluate(el => el === document.activeElement)) {
+        await phase('First-run native Tab after skip', async () => {
+          await reader!.press('Tab');
+          return { inputRoute: 'targeted native Tab, no fallback', expectedSpeech: 'Change icon' };
+        });
+      }
+    }
+  } else {
   // Independent scenarios still run after a broken activation. Report mouse setup separately.
   if (!await welcome.isVisible()) await phase('Recover demo setup', async () => {
     await demo.click();
@@ -348,6 +383,7 @@ try {
     const detail = await tryEscape(palette);
     return { inputRoute: 'reader arrow/Escape; separate native pass-next-key control if still visible', detail: { ...detail, openerRestored: await active(card) } };
   });
+  }
   const speechAvailable = results.some(r => Array.isArray(r.speech) && r.speech.length > 0);
   meta.status = speechAvailable ? 'diagnostic completed; interpret each phase independently' : 'no actual reader speech captured';
   meta.speechAvailable = speechAvailable;
