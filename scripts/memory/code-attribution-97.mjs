@@ -10,7 +10,7 @@ function add(map, key, size) {
   row.count++; row.bytes += size;
 }
 
-export function attributeCode(s, appUrl, distRoot = path.resolve('apps/web/dist')) {
+export function attributeCode(s, appUrl, distRoot = path.resolve('apps/web/dist'), scriptUrls = new Map()) {
   const m = s.snapshot.meta, nf = m.node_fields, ef = m.edge_fields, lf = m.location_fields;
   const ni = k => nf.indexOf(k), ei = k => ef.indexOf(k), li = k => lf.indexOf(k);
   for (const k of ['type','name','id','self_size','edge_count']) if (ni(k)<0) throw new Error('Missing node field '+k);
@@ -21,11 +21,11 @@ export function attributeCode(s, appUrl, distRoot = path.resolve('apps/web/dist'
   offsets[offsets.length-1]=edgeOffset;
   const internal = i=>{const out=[]; for(let e=offsets[i/N];e<offsets[i/N+1];e+=E) if(m.edge_types[ei('type')][s.edges[e+ei('type')]]==='internal') out.push([s.strings[s.edges[e+ei('name_or_index')]],s.edges[e+ei('to_node')]]); return out;};
   const locations=new Map();
-  if(Array.isArray(s.locations)&&lf?.length&&['object_index','line','column'].every(k=>li(k)>=0)) for(let i=0;i<s.locations.length;i+=lf.length) locations.set(s.locations[i+li('object_index')],{line:s.locations[i+li('line')],column:s.locations[i+li('column')]});
+  if(Array.isArray(s.locations)&&lf?.length&&['object_index','line','column'].every(k=>li(k)>=0)) for(let i=0;i<s.locations.length;i+=lf.length) locations.set(s.locations[i+li('object_index')],{line:s.locations[i+li('line')],column:s.locations[i+li('column')],scriptId:li('script_id')>=0?s.locations[i+li('script_id')]:null});
   const maps=new Map();
   const appOrigin=new URL(appUrl).origin;
   function source(script, loc) {
-    let url; try {url=new URL(script);} catch {return null;}
+    let url; try {url=new URL(script,appUrl);} catch {return null;}
     if(url.origin!==appOrigin||!url.pathname.startsWith('/assets/')||!url.pathname.endsWith('.js'))return null;
     const chunk=path.posix.basename(url.pathname);let module=chunk;
     if(loc) {
@@ -36,11 +36,21 @@ export function attributeCode(s, appUrl, distRoot = path.resolve('apps/web/dist'
   }
   // SharedFunctionInfo identifies script through `script`; closures supply source locations.
   const shared = new Map(), closureSeeds=[];
+  const debug={locationCount:locations.size,closureCount:0,closureWithShared:0,closureWithScriptEdge:0,closureWithLocation:0,closureWithMappedScriptId:0,debuggerScripts:scriptUrls.size,appDebuggerScripts:[...scriptUrls.values()].filter(url=>source(url,null)).length};
+  function scriptSource(scriptIndex,loc) {
+    const mapped=loc?.scriptId==null?null:scriptUrls.get(String(loc.scriptId));
+    const direct=mapped&&source(mapped,loc); if(direct)return direct;
+    if(scriptIndex===undefined)return null;
+    const named=source(nameAt(scriptIndex),loc);if(named)return named;
+    for(const [k,to] of internal(scriptIndex))if(['name','source_url','sourceURL'].includes(k)) {const value=source(nameAt(to),loc);if(value)return value;}
+    return null;
+  }
   for(let i=0;i<s.nodes.length;i+=N) if(typeAt(i)==='closure') {
-    const edges=internal(i), sf=edges.find(([k])=>k==='shared')?.[1];
+    debug.closureCount++;const edges=internal(i), sf=edges.find(([k])=>k==='shared')?.[1];
     if(sf===undefined||typeAt(sf)!=='code')continue;
-    const script=internal(sf).find(([k])=>k==='script')?.[1]; if(script===undefined)continue;
-    const src=source(nameAt(script),locations.get(i)); if(!src)continue;
+    debug.closureWithShared++;const script=internal(sf).find(([k])=>k==='script')?.[1];if(script!==undefined)debug.closureWithScriptEdge++;
+    const loc=locations.get(i);if(loc)debug.closureWithLocation++;if(loc&&scriptUrls.has(String(loc.scriptId)))debug.closureWithMappedScriptId++;
+    const src=scriptSource(script,loc); if(!src)continue;
     const info={...src,fn:clean(nameAt(i)||nameAt(sf)||'(anonymous)')};
     const key=info.module+'|'+info.chunk+'|'+(info.line??'?')+':'+(info.column??'?')+'|'+info.fn;
     const seeds=shared.get(sf)??new Map();seeds.set(key,info);shared.set(sf,seeds);
@@ -49,7 +59,7 @@ export function attributeCode(s, appUrl, distRoot = path.resolve('apps/web/dist'
   // Include retained shared function infos without live closures, at bundle granularity only.
   for(let i=0;i<s.nodes.length;i+=N) if(typeAt(i)==='code'&&!shared.has(i)){
     const script=internal(i).find(([k])=>k==='script')?.[1];if(script===undefined)continue;
-    const src=source(nameAt(script),null); if(!src)continue;
+    const src=scriptSource(script,null); if(!src)continue;
     const info={...src,fn:clean(nameAt(i)||'(anonymous)')};const key=info.module+'|'+info.chunk+'|?:?|'+info.fn;shared.set(i,new Map([[key,info]]));
   }
   const owners=new Map(); const labels=new Map();
@@ -70,7 +80,7 @@ export function attributeCode(s, appUrl, distRoot = path.resolve('apps/web/dist'
     add(byModule,module,bytes);if(set?.size===1)add(byFunction,[...set][0],bytes);
     ids.set(s.nodes[i+ni('id')],{bytes,module,cat});
   }
-  return {total,attributed,closureSeeds:closureSeeds.length,sharedInfos:shared.size,byModule,byFunction,byClass,ids};
+  return {total,attributed,closureSeeds:closureSeeds.length,sharedInfos:shared.size,byModule,byFunction,byClass,ids,debug};
 }
 export function compareCode(a,b){
   function delta(x,y){return [...new Set([...Object.keys(x),...Object.keys(y)])].map(key=>({key,bytes:(y[key]?.bytes??0)-(x[key]?.bytes??0),count:(y[key]?.count??0)-(x[key]?.count??0)})).sort((a,b)=>Math.abs(b.bytes)-Math.abs(a.bytes));}

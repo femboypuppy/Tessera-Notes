@@ -119,6 +119,10 @@ type Snapshot = { snapshot: { meta: { node_fields: string[]; node_types: (string
 
 async function snapshot(cdp: CDPSession, appUrl: string) {
   const chunks: string[] = [];
+  const scriptUrls = new Map<string,string>();
+  const onScript = ({scriptId,url}: {scriptId:string;url:string})=>scriptUrls.set(scriptId,url);
+  cdp.on('Debugger.scriptParsed',onScript);
+  await cdp.send('Debugger.enable');
   const onChunk = ({ chunk }: { chunk: string }) => chunks.push(chunk);
   await cdp.send('HeapProfiler.collectGarbage');
   await cdp.send('HeapProfiler.collectGarbage');
@@ -127,6 +131,8 @@ async function snapshot(cdp: CDPSession, appUrl: string) {
     await cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false });
   } finally {
     cdp.off('HeapProfiler.addHeapSnapshotChunk', onChunk);
+    cdp.off('Debugger.scriptParsed',onScript);
+    await cdp.send('Debugger.disable');
   }
   const parsed = JSON.parse(chunks.join('')) as Snapshot;
   const fields = parsed.snapshot.meta.node_fields;
@@ -151,7 +157,7 @@ async function snapshot(cdp: CDPSession, appUrl: string) {
     if (type === 'object' && /^[A-Za-z_$][A-Za-z0-9_$ .<>/-]{0,80}$/.test(name)) add(byClass, name, size);
     else if (type === 'code') add(byClass, '(compiled code)', size);
   }
-  return { byType, byClass, code: attributeCode(parsed, appUrl) };
+  return { byType, byClass, code: attributeCode(parsed,appUrl,path.resolve('apps/web/dist'),scriptUrls) };
 }
 
 // An intervention solely to distinguish compilation-associated heap growth, not a product fix.
@@ -173,7 +179,7 @@ try {
       const start = Date.now();
       const metadata = { mode, commit: process.env.GITHUB_SHA ?? execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(), node: process.version, pnpm: execFileSync('pnpm',['--version'],{encoding:'utf8'}).trim(), browser: browser.version(),
         launchArgs: [], webAssembly: await page.evaluate(() => typeof WebAssembly),
-        note: 'Default JIT. Bounded snapshot ownership, not complete retained sizes or strict soak; direct source map location where available, unknown remains unattributed.' };
+        note: 'Default JIT; Debugger enabled only around snapshots for script URL mapping, may perturb diagnostic. Bounded snapshot ownership, not complete retained sizes or strict soak; direct source map location where available, unknown remains unattributed.' };
       const save = () => writeFileSync(path.join(OUT,mode+'.json'), JSON.stringify({metadata,samples,snapshots}, null, 2));
       for (let index = 0; index < 60; index += 1) {
         await round(page,index);
@@ -190,7 +196,7 @@ try {
         }
       }
       const first=snapshots[15], last=snapshots[60], late=snapshots[45];
-      const report={firstToLast:compareCode(first.code,last.code),late:compareCode(late.code,last.code),checkpoints:[15,45,60].map(rounds=>({rounds,total:snapshots[rounds].code.total,attributed:snapshots[rounds].code.attributed,closureSeeds:snapshots[rounds].code.closureSeeds,sharedInfos:snapshots[rounds].code.sharedInfos}))};
+      const report={firstToLast:compareCode(first.code,last.code),late:compareCode(late.code,last.code),checkpoints:[15,45,60].map(rounds=>({rounds,total:snapshots[rounds].code.total,attributed:snapshots[rounds].code.attributed,closureSeeds:snapshots[rounds].code.closureSeeds,sharedInfos:snapshots[rounds].code.sharedInfos,debug:snapshots[rounds].code.debug}))};
       console.log('CODE_ATTRIBUTION '+JSON.stringify(report));
       writeFileSync(path.join(OUT,'code-attribution.json'),JSON.stringify(report,null,2));
       for(const key of new Set([...Object.keys(first.byType),...Object.keys(last.byType)])) {
