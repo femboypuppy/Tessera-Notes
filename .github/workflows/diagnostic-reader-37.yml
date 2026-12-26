@@ -1,8 +1,8 @@
-name: Diagnostic Orca explicit focus mode A-B #37
+name: Diagnostic Orca AT-SPI semantic calibration #37
 on:
   push:
-    branches: [dot/diagnostic-37-orca-focus-mode-20261226]
-    paths: ['.github/workflows/diagnostic-reader-37.yml', 'scripts/a11y/diagnostic-reader-37.ts']
+    branches: [dot/diagnostic-37-orca-calibration-20261226]
+    paths: ['.github/workflows/diagnostic-reader-37.yml', 'scripts/a11y/diagnostic-reader-37.ts', 'scripts/a11y/diagnostic-atspi-37.py']
 permissions:
   contents: read
   actions: read
@@ -29,8 +29,8 @@ jobs:
         run: |
           pnpm exec playwright install --with-deps chromium
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng dbus-x11 at-spi2-core xdotool xvfb openbox
-          dpkg-query -W orca speech-dispatcher at-spi2-core
+          sudo apt-get install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng dbus-x11 at-spi2-core python3-pyatspi xdotool xvfb openbox
+          dpkg-query -W orca speech-dispatcher at-spi2-core python3-pyatspi
       - name: Download exact main baseline production build
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -57,9 +57,12 @@ jobs:
               speech-dispatcher -d || true
               orca --replace --debug --debug-file="$ORCA_LOG" >"reports/orca-37-followup/$READER_RUN/orca-start.log" 2>&1 &
               ORCA_PID=$!
-              trap "kill $ORCA_PID 2>/dev/null || true" EXIT
+              /usr/bin/python3 scripts/a11y/diagnostic-atspi-37.py watch >"reports/orca-37-followup/$READER_RUN/atspi-events.jsonl" 2>&1 &
+              ATSPI_PID=$!
+              trap "kill $ORCA_PID $ATSPI_PID 2>/dev/null || true" EXIT
               sleep 5
               kill -0 "$ORCA_PID"
+              kill -0 "$ATSPI_PID"
               pnpm exec tsx scripts/a11y/diagnostic-reader-37.ts
             '
             result=$?
@@ -86,7 +89,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: orca-37-focus-mode-ab-results
+          name: orca-37-semantic-calibration-results
           path: reports/orca-37-followup/
           if-no-files-found: warn
           retention-days: 7

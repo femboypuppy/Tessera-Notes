@@ -113,7 +113,29 @@ try {
     document.addEventListener('keydown', record, true);
     document.addEventListener('focusin', record, true);
   });
-  await page.goto(app.url);
+  const fixture = `<!doctype html><html lang="en"><title>Calibration semantic test</title><body>
+      <h1>Calibration test page</h1>
+      <button id="control-button">Calibration launch control</button>
+      <label for="control-input">Calibration search input</label>
+      <input id="control-input" role="combobox" aria-expanded="true" aria-controls="control-list"
+        aria-activedescendant="control-option-one" aria-autocomplete="list" aria-describedby="control-help"/>
+      <p id="control-help">Calibration result navigation instructions</p>
+      <div id="control-list" role="listbox" aria-label="Calibration results">
+        <div id="control-option-one" role="option" aria-selected="true">Calibration first choice</div>
+        <div id="control-option-two" role="option" aria-selected="false">Calibration second choice</div>
+      </div>
+      <script>
+      document.getElementById('control-input').addEventListener('keydown', function(e) {
+         if (e.key !== 'ArrowDown') return;
+         e.preventDefault();
+         const one = document.getElementById('control-option-one');
+         const two = document.getElementById('control-option-two');
+         one.setAttribute('aria-selected','false');
+         two.setAttribute('aria-selected','true');
+         this.setAttribute('aria-activedescendant','control-option-two');
+      });
+      </script></body></html>`;
+  await page.goto('data:text/html;charset=utf-8,' + encodeURIComponent(fixture));
   await page.bringToFront();
   await reader.start();
   started = true;
@@ -122,6 +144,23 @@ try {
   Object.assign(meta, { readerVersion: reader.version(), browser: browser.version(), status: 'started' });
   save();
   await pause(2500);
+
+  const cdp = await page.context().newCDPSession(page);
+  async function inspectAccessibility(name: string) {
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    const targets = nodes.filter(node => !node.ignored && (node.properties?.some(prop => prop.name === 'focused' && prop.value?.value) ||
+      /calibration|tessera|demo workspace|command palette|gagarin|apollo|skip to content|change icon/i.test(node.name?.value ?? '')));
+    let atspi;
+    try {
+      atspi = JSON.parse(execFileSync('/usr/bin/python3', ['scripts/a11y/diagnostic-atspi-37.py'], {encoding: 'utf8', timeout: 15000, maxBuffer: 2 * 1024 * 1024}));
+    } catch (error) {
+      atspi = { error: String(error) };
+    }
+    const snapshot = {name, utc: new Date().toISOString(), chromium: targets.slice(0,120).map(node=>({role:node.role?.value,name:node.name?.value,description:node.description?.value,
+      properties:node.properties?.filter(prop=>['focused','selected','activedescendant','expanded'].includes(prop.name))})), atspi};
+    writeFileSync(path.join(dir, 'snapshot-' + name + '.json'), JSON.stringify(snapshot,null,2));
+    console.log(JSON.stringify(snapshot));
+  }
 
   const active = (locator: Locator) => locator.evaluate(e => e === document.activeElement || e.contains(document.activeElement));
   async function tabTo(target: Locator): Promise<string> {
@@ -165,9 +204,30 @@ try {
     return result;
   }
 
+  // Positive semantic control: same real reader/browser/session, no forced focus.
+  const controlButton=page.getByRole('button',{name:'Calibration launch control'});
+  const controlInput=page.getByRole('combobox',{name:'Calibration search input'});
+  await phase('Control native button Tab',async()=>{await reader!.press('Tab');await pause(500);
+    return {inputRoute:'native Tab',expectedSpeech:'Calibration launch control',detail:{focused:await active(controlButton)}};});
+  await inspectAccessibility('control-button');
+  await phase('Control native combobox Tab',async()=>{await reader!.press('Tab');await pause(500);
+    return {inputRoute:'native Tab',expectedSpeech:'Calibration search input',detail:{focused:await active(controlInput)}};});
+  await inspectAccessibility('control-input');
+  // Report explicit mode speech separately; do not infer mode from DOM focus.
+  await phase('Control native Orca focus mode toggle',async()=>{await reader!.press('Insert+a');await pause(500);
+    return {inputRoute:'native Insert+A',expectedSpeech:'Focus mode',detail:{focused:await active(controlInput)}};});
+  await phase('Control native result selection',async()=>{await reader!.press('ArrowDown');await pause(600);
+    return {inputRoute:'native ArrowDown',expectedSpeech:'Calibration second choice',detail:{focused:await active(controlInput),
+      active:await controlInput.getAttribute('aria-activedescendant')}};});
+  await inspectAccessibility('control-result');
+  // Navigate to the application in the same browser and accessibility bus.
+  await page.goto(app.url);
+  await page.bringToFront();
+  await pause(2500);
   const demo = page.getByRole('button', { name: /Open the demo workspace/ });
   const focusDemo = await phase('Onboarding demo native Tab', async () => ({ inputRoute: await tabTo(demo), expectedSpeech: 'Open the demo workspace' }));
   if (focusDemo.error || focusDemo.outcome?.inputRoute.includes('programmatic')) throw new Error('Demo native focus failed; do not recover with a click');
+  await inspectAccessibility('app-demo');
   const title = page.getByRole('textbox', { name: 'Page title' });
   const activated = await phase('Onboarding native Enter', async () => {
     await reader!.press('Enter');
@@ -185,6 +245,7 @@ try {
   const input=page.getByRole('combobox',{name:'Command palette'});
   const opened=await phase('Palette native shortcut and label',async()=>{await reader!.press('Mod+k');await palette.waitFor();return {inputRoute:'native Mod+K, no forced focus',expectedSpeech:'Command palette',detail:{inputFocused:await active(input)}};});
   if (opened.error || !await active(input)) throw new Error('Palette keyboard focus unavailable; no forced recovery');
+  await inspectAccessibility('app-palette');
   await phase('Palette idle announcement window',async()=>{await pause(4500);return {inputRoute:'observe only',detail:{inputFocused:await active(input)}};});
   // Orca documents Insert+A in desktop layout as the browse/focus mode toggle.
   // Never infer that DOM focus proves reader focus mode; record Orca's own utterance.
@@ -212,6 +273,7 @@ try {
   if(gagarin.error || !await active(input)) await phase('Palette user keyboard return to search',async()=>{for(let i=0;i<3&&!await active(input);i++){await reader!.press('shift+Tab');await pause(500);}return {inputRoute:'native Shift+Tab only, separate from initial route',detail:{inputFocused:await active(input)}};});
   if(await active(input)) await phase('Palette Apollo query (multiple results)',async()=>{await reader!.press('ctrl+a');await reader!.type('apollo');const actual=await input.inputValue();if(actual!=='apollo')throw new Error('Native replacement did not reach query: '+JSON.stringify(actual));await palette.getByRole('option').first().waitFor();await pause(750);return {inputRoute:'native typing',expectedSpeech:'Apollo',detail:{query:await input.inputValue(),activeOption:await selected(),options:await palette.getByRole('option').count()}};});
   if(await active(input)&&await input.inputValue()==='apollo'&&await palette.getByRole('option').count()>1)await phase('Palette next result actual speech',async()=>{const before=await selected();await reader!.press('ArrowDown');await pause(300);const after=await selected();return {inputRoute:'native ArrowDown',expectedSpeech:after.name?escapePattern(after.name.split('·')[0].trim()):'Apollo',detail:{before,after,selectionChanged:before.id!==after.id,inputFocused:await active(input)}};});
+  await inspectAccessibility('app-result');
   await phase('Palette return focus',async()=>{await reader!.press('Escape');await pause(500);return {inputRoute:'native Escape; no fallback',detail:{dismissed:!await palette.isVisible(),opener,after:await focus(page)}};});
   const speechAvailable = results.some(r => Array.isArray(r.speech) && r.speech.length > 0);
   meta.status = speechAvailable ? 'diagnostic completed; interpret each phase independently' : 'no actual reader speech captured';
