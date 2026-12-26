@@ -106,11 +106,11 @@ export function WorkspaceSwitcher() {
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            aria-label={t('switchWorkspace')}
             className="duration-fast flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-fg transition-colors outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover"
           >
             {current ? <WorkspaceBadge name={current.name} icon={current.icon} /> : null}
             <span className="min-w-0 flex-1 truncate">{current?.name ?? t('appName')}</span>
+            <span className="sr-only"> — {t('switchWorkspace')}</span>
             <ChevronsUpDown className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>

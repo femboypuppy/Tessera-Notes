@@ -64,15 +64,13 @@ test('drags a card to another board column, which changes its value', async ({ p
   const done = page.locator('section[data-group-key]', {
     has: page.getByText('Done', { exact: true }),
   });
-  const card = page.getByRole('button', { name: 'Write the brief', exact: true });
-  await expect(planned.getByRole('button', { name: 'Write the brief', exact: true })).toBeVisible();
-  await expect(done.getByRole('button', { name: 'Ship the beta', exact: true })).toBeVisible();
+  const card = page.getByRole('button', { name: /^Write the brief(?:\s|$)/ });
+  await expect(planned.getByRole('button', { name: /^Write the brief(?:\s|$)/ })).toBeVisible();
+  await expect(done.getByRole('button', { name: /^Ship the beta(?:\s|$)/ })).toBeVisible();
 
   await dragTo(page, card, done);
-  await expect(done.getByRole('button', { name: 'Write the brief', exact: true })).toBeVisible();
-  await expect(planned.getByRole('button', { name: 'Write the brief', exact: true })).toHaveCount(
-    0,
-  );
+  await expect(done.getByRole('button', { name: /^Write the brief(?:\s|$)/ })).toBeVisible();
+  await expect(planned.getByRole('button', { name: /^Write the brief(?:\s|$)/ })).toHaveCount(0);
 
   // The value changed in the database: the table shows it too.
   await page.getByRole('tab', { name: 'Table', exact: true }).click();
@@ -80,14 +78,14 @@ test('drags a card to another board column, which changes its value', async ({ p
 
   // Keyboard alternative: the card menu moves it back.
   await page.getByRole('tab', { name: 'Board', exact: true }).click();
-  await done.getByRole('button', { name: 'Write the brief', exact: true }).hover();
+  await done.getByRole('button', { name: /^Write the brief(?:\s|$)/ }).hover();
   await done.getByRole('button', { name: 'Row actions for Write the brief' }).click();
   await page.getByRole('menuitem', { name: 'Move to' }).click();
   await page.getByRole('menuitem', { name: 'Doing', exact: true }).click();
   const doing = page.locator('section[data-group-key]', {
     has: page.getByText('Doing', { exact: true }),
   });
-  await expect(doing.getByRole('button', { name: 'Write the brief', exact: true })).toBeVisible();
+  await expect(doing.getByRole('button', { name: /^Write the brief(?:\s|$)/ })).toBeVisible();
 });
 
 test('reschedules on the calendar by dragging an item and its end', async ({ page }) => {
