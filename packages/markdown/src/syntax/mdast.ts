@@ -271,7 +271,8 @@ const BACKSLASH_SENTINEL = '⸮';
 const handleText: Handle = (node: { value: string }, _parent, state, info) => {
   const value = node.value;
   if (!value.includes('\\') || value.includes(BACKSLASH_SENTINEL)) return state.safe(value, info);
-  const marked = value.replace(/\\(?=[ \t]|[^]$)/g, BACKSLASH_SENTINEL);
+  // Match the final Unicode code point, including supplementary-plane characters.
+  const marked = value.replace(/\\(?=[ \t]|[^]$)/gu, BACKSLASH_SENTINEL);
   return state
     .safe(marked, info)
     .replace(new RegExp(`\\\\(?=${BACKSLASH_SENTINEL})`, 'g'), '\\\\')

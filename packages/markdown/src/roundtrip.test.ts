@@ -111,6 +111,55 @@ describe('round trips (property-based)', () => {
     );
   });
 
+  it('preserves a tag boundary after dropping inline HTML', () => {
+    const doc = codec.parse('a<a>#é\n*').doc;
+    const once = codec.serialize(doc);
+    const parsed = codec.parse(once).doc;
+
+    expect(once).toBe('a<!---->#é\n\\*\n');
+    expect(docJSONEqual(parsed, doc)).toBe(true);
+    expect(codec.serialize(parsed)).toBe(once);
+  });
+
+  it('preserves a backslash before a supplementary Unicode character next to attention', () => {
+    const link = {
+      type: 'link' as const,
+      attrs: { href: 'https://en.wikipedia.org/wiki/Apollo_(program)', title: null },
+    };
+    for (const text of ['\\🚀', '\\😀', '\\é', '\\\\🚀']) {
+      const doc = {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            attrs: { blockId: null, color: null },
+            content: [
+              { type: 'text', text, marks: [link] },
+              {
+                type: 'text',
+                text: 'a',
+                marks: [link, { type: 'bold' }, { type: 'highlight', attrs: { color: null } }],
+              },
+              {
+                type: 'pageLink',
+                attrs: {
+                  pageId: 'page-apollo-0000000001',
+                  label: null,
+                  heading: null,
+                  blockRef: null,
+                },
+              },
+            ],
+          },
+        ],
+      } satisfies DocJSON;
+      const markdown = codec.serialize(doc, { resolvePage: resolvers.resolvePage });
+      const parsed = codec.parse(markdown, { resolvePageLink: resolvers.resolvePageLink }).doc;
+      expect(docJSONEqual(parsed, doc), markdown).toBe(true);
+      expect(codec.serialize(parsed, { resolvePage: resolvers.resolvePage })).toBe(markdown);
+    }
+  });
+
   it('round trips the kitchen-sink document', () => {
     const doc = kitchenSinkDoc();
     const titles: Record<string, string> = {
