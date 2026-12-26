@@ -1,0 +1,77 @@
+name: Diagnostic extended soak #97
+on:
+  push:
+    branches: [dot/diagnostic-97-extended-soak-20261226]
+    paths: ['.github/workflows/diagnostic-memory-97-extended.yml']
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Record environment
+        run: |
+          mkdir -p reports/strict-10 reports/extended-30
+          {
+            git rev-parse HEAD
+            git rev-parse HEAD^
+            git rev-parse HEAD:scripts/memory/soak.ts
+            node --version
+            pnpm --version
+            pnpm exec playwright --version
+            node -e "require('@playwright/test').chromium.launch().then(async b => { console.log('Chromium: '+b.version()); await b.close(); })"
+          } | tee reports/environment.txt
+      - name: Exact original 10-minute strict gate
+        run: |
+          rc=0
+          pnpm exec tsx scripts/memory/soak.ts --strict --out reports/strict-10 || rc=$?
+          echo "Original strict gate exit code: $rc"
+          echo "$rc" > reports/strict-10/exit-code.txt
+          test -s reports/strict-10/results.json
+          node -e 'const r = require("./reports/strict-10/results.json"); const rc = Number(require("fs").readFileSync("reports/strict-10/exit-code.txt", "utf8")); if (rc !== (r.passed ? 0 : 1)) process.exit(1); console.log("ORIGINAL_STRICT_GATE", JSON.stringify({passed:r.passed, slope:r.heapSlopeMBPerMinute, rounds:r.rounds, nodes:r.nodes, listeners:r.listeners}));'
+      - name: Separate extended normal-JIT 30-minute diagnostic
+        run: pnpm exec tsx scripts/memory/soak.ts --minutes 30 --out reports/extended-30
+      - name: Report independent steady-state windows
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const strict = JSON.parse(fs.readFileSync('reports/strict-10/results.json','utf8'));
+          const extended = JSON.parse(fs.readFileSync('reports/extended-30/results.json','utf8'));
+          const samples = extended.samples;
+          if (!samples.every(s => s.screen === 'Welcome to Tessera')) throw new Error('Sample screen mismatch');
+          const slope = rows => {
+            const mx = rows.reduce((a,s)=>a+s.minute,0)/rows.length;
+            const my = rows.reduce((a,s)=>a+s.heapMB,0)/rows.length;
+            return rows.reduce((a,s)=>a+(s.minute-mx)*(s.heapMB-my),0)/rows.reduce((a,s)=>a+(s.minute-mx)**2,0);
+          };
+          const windows = [[0,10],[10,20],[20,30],[10,30]].map(([from,to]) => {
+            const rows = samples.filter(s=>s.minute>=from && (s.minute<to || to===30));
+            if (rows.length<3) throw new Error('Too few diagnostic samples');
+            const a = rows[0], b = rows.at(-1), rate = slope(rows);
+            return {window:[from,to], sampleCount:rows.length, first:a,last:b, slopeMiBPerMinute:rate, roundsPerMinute:(b.rounds-a.rounds)/(b.minute-a.minute)};
+          });
+          const report = { note:'Original strict gate executed separately in unchanged source with default duration, 60s warmup, 30s sampling and normal Chromium launch. The extended windows are exploratory and do not replace the strict gate.', strict:{passed:strict.passed,slopeMiBPerMinute:strict.heapSlopeMBPerMinute, rounds:strict.rounds,nodes:strict.nodes,listeners:strict.listeners,first:strict.samples[0],last:strict.samples.at(-1)}, extended:{slopeMiBPerMinute:extended.heapSlopeMBPerMinute,rounds:extended.rounds,nodes:extended.nodes,listeners:extended.listeners,windows} };
+          fs.writeFileSync('reports/window-comparison.json',JSON.stringify(report,null,2)+'\n');
+          console.log('STEADY_STATE_WINDOWS',JSON.stringify(report));
+          JS
+      - name: Upload diagnostic summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: memory-extended-soak-97
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30
