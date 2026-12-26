@@ -1,7 +1,7 @@
 import { COMMANDS, SETTING_KEYS, type AppContext } from '@tessera/core';
 import { useAppContext, useContributions } from '@tessera/core/react';
 import { FeatureBoundary, Sheet, SheetContent, useIsCompact } from '@tessera/ui';
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from 'react';
 import { matchPath, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { t } from '../i18n';
 import { ViewLoading } from './FullScreenLoading';
@@ -39,8 +39,15 @@ function usePreloadViews() {
   }, []);
 }
 
-function useShellCommands(ctx: AppContext) {
+/** Register shell commands for the workspace session, not each route. */
+export function useShellCommands(ctx: AppContext) {
   const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  useLayoutEffect(() => {
+    // Declarative Router navigation changes identity on route changes. Keep the current
+    // committed navigator without unregistering every command and notifying subscribers.
+    navigateRef.current = navigate;
+  }, [navigate]);
   useEffect(() => {
     const ui = useUiStore.getState;
     return ctx.commands.registerMany([
@@ -55,7 +62,7 @@ function useShellCommands(ctx: AppContext) {
         when: () => ctx.services.syncProvider.getStatus().readOnly !== true,
         run: ({ args }) => {
           const parentId = (args as { parentId?: string | null } | undefined)?.parentId ?? null;
-          createPageAndOpen(ctx, navigate, parentId);
+          createPageAndOpen(ctx, navigateRef.current, parentId);
         },
       },
       {
@@ -109,7 +116,7 @@ function useShellCommands(ctx: AppContext) {
           focusPageTitle((args as { position?: 'start' | 'end' } | undefined)?.position ?? 'end'),
       },
     ]);
-  }, [ctx, navigate]);
+  }, [ctx]);
 }
 
 function useGlobalShortcuts(ctx: AppContext) {
