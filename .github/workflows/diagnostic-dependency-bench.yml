@@ -1,0 +1,57 @@
+name: 'Controlled typing repeat #182'
+on:
+  push:
+    branches: [dot/diagnostic-182-typing-repeat-20261226]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 4a79eb93b2537d039c86616d76d7088f5304316d
+          path: candidate-182
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 11.9.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+      - name: Verify the exact inputs
+        run: |
+          set -eux
+          test "$(git rev-parse HEAD^)" = 72acb66298020496d1d29860d6fd518db67f87ba
+          test "$(git -C candidate-182 rev-parse HEAD)" = 4a79eb93b2537d039c86616d76d7088f5304316d
+          test "$(pnpm --version)" = 11.9.0
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/diagnostic-dependency-bench.yml scripts/bench/diagnostic-ab.ts | sort)"
+      - name: Build each production harness with its own frozen lockfile
+        run: |
+          set -eux
+          pnpm install --frozen-lockfile
+          pnpm exec vite build --config packages/testkit/harness/vite.config.ts --outDir "$RUNNER_TEMP/bench-main"
+          for variant in 182; do
+            (
+              cd "candidate-$variant"
+              pnpm install --frozen-lockfile
+              pnpm exec vite build --config packages/testkit/harness/vite.config.ts --outDir "$RUNNER_TEMP/bench-$variant"
+            )
+          done
+      - name: Install one common Chromium version
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run balanced same-host comparison
+        run: pnpm exec tsx scripts/bench/diagnostic-ab.ts
+      - name: Upload raw benchmark results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: dependency-182-typing-repeat-results
+          path: diagnostic-ab-results.json
+          if-no-files-found: warn
+          retention-days: 7
