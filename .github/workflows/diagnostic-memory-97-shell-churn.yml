@@ -1,0 +1,77 @@
+name: Diagnostic shell command churn A-B #97
+on:
+  push:
+    branches: [dot/diagnostic-97-shell-churn-20261226]
+    paths: ['.github/workflows/diagnostic-memory-97-shell-churn.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 62b11267f9de29182797a36a77202cadd0b5a423
+          path: candidate
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 11.9.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+      - name: Verify exact sources and unchanged soak gate
+        run: |
+          set -eux
+          test "$(git rev-parse HEAD^)" = 72acb66298020496d1d29860d6fd518db67f87ba
+          test "$(git -C candidate rev-parse HEAD)" = 62b11267f9de29182797a36a77202cadd0b5a423
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/diagnostic-memory-97-shell-churn.yml"
+          test "$(git rev-parse HEAD:scripts/memory/soak.ts)" = "$(git -C candidate rev-parse HEAD:scripts/memory/soak.ts)"
+          test "$(git rev-parse HEAD:pnpm-lock.yaml)" = "$(git -C candidate rev-parse HEAD:pnpm-lock.yaml)"
+          test "$(pnpm --version)" = 11.9.0
+      - name: Frozen installs and common Chromium version
+        run: |
+          pnpm install --frozen-lockfile
+          (cd candidate && pnpm install --frozen-lockfile)
+          pnpm exec playwright install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/soak-results"
+          {
+            node --version
+            pnpm --version
+            pnpm exec playwright --version
+            node -e "require('@playwright/test').chromium.launch().then(async b => { console.log('baseline Chromium: '+b.version()); await b.close(); })"
+            (cd candidate && node -e "require('@playwright/test').chromium.launch().then(async b => { console.log('candidate Chromium: '+b.version()); await b.close(); })")
+          } | tee "$RUNNER_TEMP/soak-results/environment.txt"
+      - name: Regression test and typecheck candidate before timed runs
+        working-directory: candidate
+        run: |
+          pnpm exec vitest run apps/web/src/app/AppLayout.commands.test.tsx
+          pnpm --filter @tessera/web typecheck
+      - name: Paired unchanged strict 10-minute normal-JIT soaks
+        run: |
+          set -eux
+          for variant in baseline candidate; do
+            out="$RUNNER_TEMP/soak-results/$variant"
+            mkdir -p "$out"
+            (
+              if [ "$variant" = candidate ]; then cd candidate; fi
+              rc=0
+              pnpm exec tsx scripts/memory/soak.ts --strict --out "$out" || rc=$?
+              echo "$rc" > "$out/exit-code.txt"
+              test -s "$out/results.json"
+              node -e 'const fs=require("node:fs");const r=JSON.parse(fs.readFileSync(process.argv[2]+"/results.json","utf8"));const rc=Number(fs.readFileSync(process.argv[2]+"/exit-code.txt","utf8"));if(rc!==(r.passed?0:1))process.exit(1);if(!r.samples.every(s=>s.screen==="Welcome to Tessera"))process.exit(1);console.log("STRICT_AB_RESULT",JSON.stringify({variant:process.argv[1],passed:r.passed,slope:r.heapSlopeMBPerMinute,rounds:r.rounds,nodes:r.nodes,listeners:r.listeners,first:r.samples[0],last:r.samples.at(-1)}));' "$variant" "$out"
+            )
+          done
+      - name: Upload exact raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: memory-97-shell-churn-ab
+          path: ${{ runner.temp }}/soak-results/
+          if-no-files-found: warn
+          retention-days: 7
