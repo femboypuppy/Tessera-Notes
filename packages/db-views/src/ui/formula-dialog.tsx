@@ -13,7 +13,7 @@ import {
   type TranslationKey,
 } from '@tessera/ui';
 import { AlertTriangle, Sigma } from 'lucide-react';
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { t, type DbViewsStrings } from '../i18n';
 import type { DatabaseRef } from '../model/operations';
 import { formatDateValue, formatNumber } from '../query/format';
@@ -90,11 +90,19 @@ export function FormulaDialog({
   const ctx = useAppContext();
   const id = useId();
   const input = useRef<HTMLTextAreaElement>(null);
+  const pendingCaret = useRef<number | null>(null);
   const [expression, setExpression] = useState(property.formula?.expression ?? '');
   const preview = useMemo(
     () => previewFormula(expression, property.id, properties, rows, queryCtx),
     [expression, property.id, properties, rows, queryCtx],
   );
+  useLayoutEffect(() => {
+    const caret = pendingCaret.current;
+    if (caret === null) return;
+    pendingCaret.current = null;
+    input.current?.focus();
+    input.current?.setSelectionRange(caret, caret);
+  }, [expression]);
   const others = properties.filter((candidate) => candidate.id !== property.id);
   const name = property.name || t('untitled');
 
@@ -106,11 +114,15 @@ export function FormulaDialog({
       0,
       MAX_EXPRESSION,
     );
-    setExpression(next);
-    requestAnimationFrame(() => {
+    const caret = Math.min(start + text.length, next.length);
+    if (next === expression) {
       element?.focus();
-      element?.setSelectionRange(start + text.length, start + text.length);
-    });
+      element?.setSelectionRange(caret, caret);
+      return;
+    }
+    // Restore the caret after the controlled value commits, before the next keystroke.
+    pendingCaret.current = caret;
+    setExpression(next);
   };
 
   const save = () => {
