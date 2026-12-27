@@ -45,7 +45,7 @@ jobs:
               execFileSync('xdotool',['key','--delay','120',k])
               await sleep(1800)
               let speech=log().slice(start).split('\n').filter(l=>/speech output|speech dispatcher.*speaking/i.test(l)).join('\n')
-              console.log(k,await p.evaluate(()=>{let e=document.activeElement;return [e.tagName,e.getAttribute('aria-label'),e.value,e.getAttribute('aria-activedescendant'),document.querySelector('[aria-selected=true][role=option]')?.innerText]}),speech.slice(-1300))
+              console.log(k,await p.evaluate(()=>{let e=document.activeElement;return [e.tagName,e.getAttribute('aria-label'),e.value,e.getAttribute('aria-activedescendant'),document.querySelector('[aria-selected=true][role=option]')?.innerText]}),speech.split('\n').filter(l=>l.includes('SPEECH OUTPUT')).map(l=>l.split(' {')[0]))
               return speech
             }
             const button=await key('Tab')
@@ -83,7 +83,17 @@ jobs:
           gsettings set org.gnome.desktop.interface toolkit-accessibility true
           openbox >observations/wm.log 2>&1 &
           speech-dispatcher -d
-          orca --replace -e speech --debug-file="$PWD/observations/orca.log" >observations/start.log 2>&1 &
+          cat > line_log.py <<'PY'
+          import builtins, os, runpy
+          original = builtins.open
+          def line_open(file,mode='r',*args,**kwargs):
+              if str(file).endswith('/observations/orca.log') and 'b' not in mode and not args:
+                  kwargs['buffering']=1
+              return original(file,mode,*args,**kwargs)
+          builtins.open=line_open
+          runpy.run_path('/usr/bin/orca',run_name='__main__')
+          PY
+          /usr/bin/python3 line_log.py --replace -e speech --debug-file="$PWD/observations/orca.log" >observations/start.log 2>&1 &
           sleep 5
           set -o pipefail
           node probe.mjs 2>&1 | tee observations/results.txt
