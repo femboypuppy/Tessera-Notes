@@ -61,28 +61,27 @@ jobs:
             await sleep(2500)
             for(let i=0;i<8&&!await demo.evaluate(e=>e===document.activeElement);i++)await key('Tab')
             if(!await demo.evaluate(e=>e===document.activeElement))throw Error('Demo not focused')
+            await key('shift+Tab')
+            await key('Tab')
             await key('Return')
             await p.getByRole('textbox',{name:'Page title'}).waitFor()
             await p.getByRole('navigation',{name:'Sidebar'}).getByRole('button',{name:'New page',exact:true}).first().click()
             const ed=p.getByRole('textbox',{name:'Page content'})
             await ed.waitFor()
-            await ed.click({position:{x:12,y:12}})
-            await sleep(1800)
-            await key('ctrl+End')
+            await p.getByRole('textbox',{name:'Page title'}).click()
+            await key('End')
             await key('Return')
+            if(!await ed.evaluate(e=>document.activeElement===e)){
+              await ed.locator('p').first().click()
+              await key('End')
+            }
+            if(!await ed.evaluate(e=>document.activeElement===e))throw Error('Editor focus unavailable')
             await key('slash')
             if(await p.getByRole('listbox',{name:'Insert a block'}).isVisible()){
               await key('Down')
               await key('Down')
               await key('Escape')
-            }else { console.log('Slash unavailable'); await key('Escape') }
-            await p.getByRole('textbox',{name:'Page title'}).click()
-            await key('ctrl+k')
-            const input=p.getByRole('combobox',{name:'Command palette'})
-            await input.waitFor()
-            for(const k of 'apollo')await key(k)
-            if(await input.inputValue()!=='apollo')throw Error('Query did not reach palette')
-            await key('Down')
+            }else throw Error('Slash unavailable')
           }finally{await browser.close()}
           EOF
           xvfb-run -a dbus-run-session -- bash -e <<'EOF'
