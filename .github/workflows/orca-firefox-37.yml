@@ -1,0 +1,96 @@
+name: Orca Firefox speech check 37
+on:
+  push:
+    branches: [dot/diagnostic-37-firefox-c9cdd5b-0477]
+permissions:
+  contents: read
+jobs:
+  reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install exact dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends orca speech-dispatcher-espeak-ng speech-dispatcher dbus-x11 at-spi2-core xdotool xvfb openbox
+          pnpm exec playwright install firefox
+          pnpm --filter @tessera/web build
+      - name: Require actual Orca utterances before testing Tessera
+        run: |
+          mkdir observations
+          pnpm --filter @tessera/web exec vite preview --port 4337 --strictPort &
+          cat > probe.mjs <<'EOF'
+          import {firefox} from '@playwright/test'
+          import {execFileSync} from 'node:child_process'
+          import {readFileSync} from 'node:fs'
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+          const log=()=>readFileSync('observations/orca.log','utf8')
+          const browser=await firefox.launch({headless:false,firefoxUserPrefs:{'accessibility.force_disabled':-1}})
+          try {
+            const p=await browser.newPage()
+            p.setDefaultTimeout(7000)
+            await p.goto('data:text/html,'+encodeURIComponent(`<title>Calibration</title><button>Quartz summit</button><input role=combobox aria-label="Search" aria-controls=list aria-expanded=true aria-autocomplete=list onkeydown="if(event.key==='ArrowDown'){this.setAttribute('aria-activedescendant','r');document.getElementById('r').setAttribute('aria-selected','true')}"><div role=listbox id=list><div role=option id=r>Amber river</div></div>`))
+            await sleep(3500)
+            const key=async k=>{
+              let start=log().length
+              execFileSync('xdotool',['key','--delay','120',k])
+              await sleep(1800)
+              let speech=log().slice(start).split('\n').filter(l=>/speech output|speech dispatcher.*speaking/i.test(l)).join('\n')
+              console.log(k,await p.evaluate(()=>{let e=document.activeElement;return [e.tagName,e.getAttribute('aria-label'),e.value,e.getAttribute('aria-activedescendant'),document.querySelector('[aria-selected=true][role=option]')?.innerText]}),speech.slice(-1300))
+              return speech
+            }
+            const button=await key('Tab')
+            await key('Tab')
+            const result=await key('Down')
+            if(!/Quartz summit/i.test(button)||!/Amber river/i.test(result)||!await p.locator('#r[aria-selected=true]').count())throw Error('Control failed')
+            await p.goto('http://localhost:4337/')
+            const demo=p.getByRole('button',{name:/demo workspace/i}).first()
+            await demo.waitFor()
+            await sleep(2500)
+            for(let i=0;i<8&&!await demo.evaluate(e=>e===document.activeElement);i++)await key('Tab')
+            if(!await demo.evaluate(e=>e===document.activeElement))throw Error('Demo not focused')
+            await key('Return')
+            const ed=p.locator('main [contenteditable=true]').first()
+            await ed.waitFor()
+            await ed.click()
+            await key('ctrl+End')
+            await key('Return')
+            await key('slash')
+            if(await p.getByRole('listbox',{name:'Insert a block'}).isVisible()){
+              await key('Down')
+              await key('Down')
+              await key('Escape')
+            }else console.log('Slash unavailable')
+            await key('ctrl+k')
+            const input=p.getByRole('combobox',{name:'Command palette'})
+            await input.waitFor()
+            for(const k of 'apollo')await key(k)
+            if(await input.inputValue()!=='apollo')throw Error('Query did not reach palette')
+            await key('Down')
+          }finally{await browser.close()}
+          EOF
+          xvfb-run -a dbus-run-session -- bash -e <<'EOF'
+          export GTK_MODULES=atk-bridge MOZ_ENABLE_WAYLAND=0
+          gsettings set org.gnome.desktop.interface toolkit-accessibility true
+          openbox >observations/wm.log 2>&1 &
+          speech-dispatcher -d
+          orca --replace -e speech --debug-file="$PWD/observations/orca.log" >observations/start.log 2>&1 &
+          sleep 5
+          set -o pipefail
+          node probe.mjs 2>&1 | tee observations/results.txt
+          EOF
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: orca-firefox-37
+          path: observations
+          retention-days: 7
