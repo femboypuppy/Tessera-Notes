@@ -1,0 +1,29 @@
+name: Batch 17 Wayland and wallet provider probe
+on:
+  push:
+    branches: [dot/batch17-wayland-provider-probe]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [gnome, kde]
+    name: ${{ matrix.desktop }} nested Wayland / actual provider
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          run-id: 52032336022
+          name: tessera-linux-amd64-deb
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/tessera-package
+      - name: Native session and provider availability
+        shell: bash
+        run: bash scripts/ci/batch17-wayland-provider.sh "${{ matrix.desktop }}" "${{ runner.temp }}/tessera-package"
