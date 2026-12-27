@@ -1,0 +1,52 @@
+name: Windows Vitest abort diagnostics
+
+on:
+  push:
+    branches: [diagnostics/issue-5-vitest-windows-abort]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    name: Isolated server then full suite (Windows x64, Node 24)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Record runner and install dependencies
+        shell: pwsh
+        run: |
+          Write-Output "Node: $(node --version)"
+          Write-Output "Architecture: $env:PROCESSOR_ARCHITECTURE"
+          pnpm install --frozen-lockfile
+      - name: Run server project, then full root test command
+        shell: pwsh
+        env:
+          NODE_OPTIONS: --report-on-fatalerror --report-directory=reports
+        run: |
+          New-Item -ItemType Directory -Force reports, diagnostic-summary | Out-Null
+          pnpm exec vitest run --project server
+          $serverExit = $LASTEXITCODE
+          Write-Output "ISOLATED_SERVER_EXIT=$serverExit"
+          pnpm test
+          $fullExit = $LASTEXITCODE
+          Write-Output "FULL_SUITE_EXIT=$fullExit"
+          node scripts/ci/summarize-node-reports.mjs $serverExit $fullExit
+          if ($serverExit -ne 0 -or $fullExit -ne 0) { exit 1 }
+      - name: Upload sanitized diagnostic summary
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-vitest-abort-summary
+          path: diagnostic-summary/summary.json
+          if-no-files-found: warn
+          retention-days: 3
