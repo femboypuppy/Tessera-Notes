@@ -373,7 +373,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}): void {
     },
     'plugin:window|start_dragging': () => null,
     app_info: () => ({
-      version: '0.1.6',
+      version: '0.1.7',
       windowLabel: label,
       os,
       arch: 'x86_64',
@@ -736,7 +736,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}): void {
       return {
         configured: update?.configured ?? false,
         available: Boolean(update?.configured && update.version),
-        currentVersion: '0.1.6',
+        currentVersion: '0.1.7',
         version: update?.version ?? null,
         notes: update?.notes ?? null,
         date: null,
