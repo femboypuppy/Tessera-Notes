@@ -97,6 +97,7 @@ describe('round trips (property-based)', () => {
   );
 
   it.each([
+    '| header |\n| --- |\n| **_&#x20;_**<br>#A a<br><br> |',
     '*&#x20;*&#x61; #é&#x20;',
     '<u>under</u> and <mark>marked</mark>\na',
     '| <mark data-color="red">==a==</mark> |\n| --- |',
