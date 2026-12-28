@@ -13,8 +13,8 @@ const handles: DocHandle[] = [];
 
 beforeEach(() => {
   // jsdom lays nothing out; give elements a size so the virtualized table renders its rows.
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1200);
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(720);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(720);
 });
 
 afterEach(async () => {

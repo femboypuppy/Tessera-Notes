@@ -96,6 +96,22 @@ describe('round trips (property-based)', () => {
     PROPERTY_TIMEOUT,
   );
 
+  it.each([
+    '*&#x20;*&#x61; #é&#x20;',
+    '<u>under</u> and <mark>marked</mark>\na',
+    '| <mark data-color="red">==a==</mark> |\n| --- |',
+    '| <mark data-color="red">*x*<br> y</mark> |\n| --- |',
+    '~~&#x20;~~&#x61;',
+    '**&#x20;**&#x61;',
+    '**a**_b_',
+  ])('preserves marked content for %j', (source) => {
+    const doc = codec.parse(source).doc;
+    const markdown = codec.serialize(doc);
+    const parsed = codec.parse(markdown).doc;
+    expect(normalizeDocJSON(parsed), JSON.stringify(markdown)).toEqual(normalizeDocJSON(doc));
+    expect(codec.serialize(parsed)).toBe(markdown);
+  });
+
   it('keeps a link GFM finds in looser text stable, instead of adding brackets on every save', () => {
     // Found by the property above (seed 180555762): `+@.a` became `<+@.a>`, then `<<+@.a>>`…
     // CommonMark doesn't read `<+@.a>` as a link, so such links are written `[text](url)`.
