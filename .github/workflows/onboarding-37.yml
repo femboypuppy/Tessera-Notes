@@ -27,6 +27,7 @@ jobs:
       - name: Require actual Orca utterances before testing Tessera
         run: |
           mkdir observations
+          echo '<title>Calibration</title><label>Crystal meadow<input value="Green valley"></label><button>Quartz summit</button><a href="/">Start</a>' > apps/web/dist/calibration.html
           pnpm --filter @tessera/web exec vite preview --port 4337 --strictPort &
           cat > probe.mjs <<'EOF'
           import {firefox} from '@playwright/test'
@@ -48,14 +49,15 @@ jobs:
               return speech
             }
             async function control(){
-              await p.goto('data:text/html,'+encodeURIComponent('<title>Calibration</title><label>Crystal meadow<input value="Green valley"></label><button>Quartz summit</button>'))
               await sleep(3500)
               const input=await key('Tab')
               const button=await key('Tab')
               if(!/Crystal meadow/i.test(input)||!/Quartz summit/i.test(button))throw Error('Control failed')
             }
+            await p.goto('http://localhost:4337/calibration.html')
             await control()
-            await p.goto('http://localhost:4337/')
+            await key('Tab')
+            await key('Return')
             const name=p.getByRole('textbox',{name:'Workspace name'})
             await name.waitFor()
             await sleep(4000)
@@ -69,6 +71,9 @@ jobs:
               await p.getByRole('navigation',{name:'Sidebar'}).waitFor()
               console.log('Disposable workspace created')
             }
+            await key('alt+Left')
+            await p.waitForURL('**/calibration.html')
+            await key('ctrl+r')
             await control()
             if(!focused||!/Workspace name/i.test(first)||!/Create an empty workspace/i.test(next))throw Error('Onboarding speech unverified')
           }finally{await browser.close()}
