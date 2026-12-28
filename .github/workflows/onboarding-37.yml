@@ -1,0 +1,101 @@
+name: Orca Firefox speech check 37
+on:
+  push:
+    branches: [dot/onboarding-37-b18-0477]
+permissions:
+  contents: read
+jobs:
+  reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install exact dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends orca speech-dispatcher-espeak-ng speech-dispatcher dbus-x11 at-spi2-core xdotool xvfb openbox
+          pnpm exec playwright install firefox
+          pnpm --filter @tessera/web build
+      - name: Require actual Orca utterances before testing Tessera
+        run: |
+          mkdir observations
+          pnpm --filter @tessera/web exec vite preview --port 4337 --strictPort &
+          cat > probe.mjs <<'EOF'
+          import {firefox} from '@playwright/test'
+          import {execFileSync} from 'node:child_process'
+          import {readFileSync} from 'node:fs'
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+          const log=()=>readFileSync('observations/orca.log','utf8')
+          const browser=await firefox.launch({headless:false,firefoxUserPrefs:{'accessibility.force_disabled':-1}})
+          try {
+            let p=await browser.newPage()
+            p.setDefaultTimeout(7000)
+            
+            const key=async k=>{
+              let start=log().length
+              execFileSync('xdotool',['key','--delay','120',k])
+              await sleep(1800)
+              let speech=log().slice(start).split('\n').filter(l=>/speech output|speech dispatcher.*speaking/i.test(l)).join('\n')
+              console.log(k,await p.evaluate(()=>{let e=document.activeElement;return [e.tagName,e.innerText?.slice(0,55),e.getAttribute('aria-label'),e.value,e.getAttribute('aria-activedescendant'),document.querySelector('[aria-selected=true][role=option]')?.innerText]}),speech.split('\n').filter(l=>l.includes('SPEECH OUTPUT')).map(l=>l.split(' {')[0]))
+              return speech
+            }
+            async function control(){
+              await p.goto('data:text/html,'+encodeURIComponent('<title>Calibration</title><label>Crystal meadow<input value="Green valley"></label><button>Quartz summit</button>'))
+              await sleep(3500)
+              const input=await key('Tab')
+              const button=await key('Tab')
+              if(!/Crystal meadow/i.test(input)||!/Quartz summit/i.test(button))throw Error('Control failed')
+            }
+            await control()
+            await p.goto('http://localhost:4337/')
+            const name=p.getByRole('textbox',{name:'Workspace name'})
+            await name.waitFor()
+            await sleep(4000)
+            const first=await key('Tab')
+            const focused=await name.evaluate(e=>document.activeElement===e)
+            const next=await key('Tab')
+            await key('shift+Tab')
+            await key('Tab')
+            if(await p.getByRole('button',{name:'Create an empty workspace'}).evaluate(e=>e===document.activeElement)){
+              await key('Return')
+              await p.getByRole('navigation',{name:'Sidebar'}).waitFor()
+              console.log('Disposable workspace created')
+            }
+            await control()
+            if(!focused||!/Workspace name/i.test(first)||!/Create an empty workspace/i.test(next))throw Error('Onboarding speech unverified')
+          }finally{await browser.close()}
+          EOF
+          xvfb-run -a dbus-run-session -- bash -e <<'EOF'
+          export GTK_MODULES=atk-bridge MOZ_ENABLE_WAYLAND=0
+          gsettings set org.gnome.desktop.interface toolkit-accessibility true
+          openbox >observations/wm.log 2>&1 &
+          speech-dispatcher -d
+          cat > line_log.py <<'PY'
+          import builtins, os, runpy
+          original = builtins.open
+          def line_open(file,mode='r',*args,**kwargs):
+              if str(file).endswith('/observations/orca.log') and 'b' not in mode and not args:
+                  kwargs['buffering']=1
+              return original(file,mode,*args,**kwargs)
+          builtins.open=line_open
+          runpy.run_path('/usr/bin/orca',run_name='__main__')
+          PY
+          /usr/bin/python3 line_log.py --replace -e speech --debug-file="$PWD/observations/orca.log" >observations/start.log 2>&1 &
+          sleep 5
+          set -o pipefail
+          node probe.mjs 2>&1 | tee observations/results.txt
+          EOF
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: orca-firefox-37
+          path: observations
+          retention-days: 7
