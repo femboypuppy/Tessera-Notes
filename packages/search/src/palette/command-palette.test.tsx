@@ -18,6 +18,22 @@ afterEach(async () => {
 });
 
 describe('CommandPalette', () => {
+  it('describes the palette without announcing the full page preview', async () => {
+    const test = await setup();
+    const page = test.ctx.workspace.createPage({ title: 'Preview page' });
+    await test.write(
+      page.id,
+      b.doc(b.paragraph('Long preview text should remain available separately.')),
+    );
+    test.renderInApp(<CommandPalette />);
+    act(() => paletteStore.open());
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+    expect(dialog).toHaveAccessibleDescription(
+      'Search pages or commands. Use the arrow keys to navigate, Enter to open, or Escape to close.',
+    );
+    expect(screen.getByRole('combobox', { name: 'Command palette' })).toHaveFocus();
+  });
+
   it('restores a focused opener on dismissal but not on selection', async () => {
     const test = await setup();
     test.renderInApp(
