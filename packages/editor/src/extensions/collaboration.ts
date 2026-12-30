@@ -15,6 +15,8 @@ interface SyncBinding extends BindingMetadata {
   type: Y.XmlFragment;
   beforeTransactionSelection: unknown;
   readonly invalidContentError: Error | null;
+  /** y-tiptap 3.3.3 tracks whether the fragment has been projected as shared content. */
+  hasSharedContent?: boolean;
   _prosemirrorChanged(doc: PMNode, changes?: readonly Transaction[]): void;
 }
 
@@ -233,6 +235,7 @@ function mayPrependTextblock(changes: readonly Transaction[] | undefined): boole
         const before = change.docs[index]?.resolve(step.to);
         return (
           !!before?.parent.isTextblock &&
+          before.parent.content.size > 0 &&
           before.parentOffset === 0 &&
           (step.from === step.to || step.from === before.before())
         );
@@ -262,22 +265,44 @@ function trimLocalSync(plugin: Plugin): void {
     let before: PMNode | null = null;
     const prosemirrorChanged = binding._prosemirrorChanged.bind(binding);
     binding._prosemirrorChanged = (doc: PMNode, changes?: readonly Transaction[]) => {
-      // The upstream binding owns invalid-content handling, the initial shared-content state,
-      // and structural prepends (including inside a nested block). Preserve its transaction batch.
+      // Preserve the upstream transaction batch for structural prepends, but keep the existing
+      // local fast path for ordinary writes. In particular, undoing the first local edit must
+      // restore the empty placeholder, not mark the shared fragment as invalid.
       if (
         binding.beforeTransactionSelection !== LOCAL_SYNC ||
-        binding.invalidContentError !== null ||
-        binding.type.length === 0 ||
-        mayPrependTextblock(changes)
+        binding.invalidContentError !== null
       ) {
+        prosemirrorChanged(doc, changes);
+        return;
+      }
+      if (mayPrependTextblock(changes)) {
         prosemirrorChanged(doc, changes);
         return;
       }
       binding.doc.transact(() => {
         if (before) writeEditAtCaret(binding, before, doc, view.state.selection);
-        if (!syncChangedBlock(binding, doc)) prosemirrorChanged(doc, changes);
+        if (!syncChangedBlock(binding, doc))
+          updateYFragment(binding.doc, binding.type, doc, binding);
       }, ySyncPluginKey);
     };
+    // An explicit local undo/redo may remove the very first shared paragraph. The empty fragment
+    // is Tessera's valid editable placeholder in that case, not an incompatible remote document.
+    // Run before y-tiptap projects the change, leaving its invalid-content guard intact otherwise.
+    const allowEmptyLocalHistory = (transaction: Y.Transaction) => {
+      const undo = (yUndoPluginKey.getState(view.state) as UndoPluginState | undefined)
+        ?.undoManager;
+      if (
+        undo &&
+        transaction.origin === undo &&
+        transaction.local &&
+        Array.from(transaction.changed.keys()).some((type) => Object.is(type, binding.type)) &&
+        binding.type.length === 0 &&
+        binding.invalidContentError === null
+      ) {
+        binding.hasSharedContent = false;
+      }
+    };
+    binding.doc.on('beforeObserverCalls', allowEmptyLocalHistory);
     return {
       update: (updated: EditorView, previous: EditorState) => {
         // y-tiptap's `beforeAllTransactions` saves the selection only when none is saved, and
@@ -297,7 +322,10 @@ function trimLocalSync(plugin: Plugin): void {
             binding.beforeTransactionSelection = null;
         }
       },
-      destroy: () => pluginView.destroy?.(),
+      destroy: () => {
+        binding.doc.off('beforeObserverCalls', allowEmptyLocalHistory);
+        pluginView.destroy?.();
+      },
     };
   };
 }
