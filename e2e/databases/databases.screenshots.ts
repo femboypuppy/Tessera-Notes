@@ -434,7 +434,9 @@ test('databases screenshots', async ({ page }) => {
     await page.getByRole('switch', { name }).click();
   }
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Piranesi', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Piranesi Susanna Clarke Finished Fantasy', exact: true }),
+  ).toBeVisible();
   await expect(page.locator('img[src^="blob:"]').first()).toBeVisible();
   await snap(page, 'gallery');
 });

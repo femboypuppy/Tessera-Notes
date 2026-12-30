@@ -4,7 +4,6 @@ import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { t } from '../../i18n';
 import { Card } from '../cards/card';
-import { displayTitle } from '../common';
 import type { ViewBodyProps } from '../database-view';
 import { runAction } from '../hooks';
 import { RowMenu } from '../row-menu';
@@ -44,7 +43,6 @@ export function GalleryView(props: ViewBodyProps) {
               surface={{
                 role: 'button',
                 tabIndex: 0,
-                'aria-label': displayTitle(row.title),
                 'data-card-id': row.id,
                 onClick: () => props.onOpenRow(row.id, 'peek'),
                 onKeyDown: (event) => {
