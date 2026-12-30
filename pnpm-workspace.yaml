@@ -13,3 +13,6 @@ allowBuilds:
 # and a prototype pollution) arrive only through mermaid's parser, in the Mermaid example plugin.
 overrides:
   lodash-es: 4.18.1
+
+patchedDependencies:
+  '@tiptap/y-tiptap@3.3.3': patches/@tiptap__y-tiptap@3.3.3.patch

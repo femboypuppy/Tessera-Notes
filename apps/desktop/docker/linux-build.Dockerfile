@@ -33,6 +33,8 @@ ENV CI=true \
     APPIMAGE_EXTRACT_AND_RUN=1
 WORKDIR /repo
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+# The lockfile references patched packages; pnpm fetch needs the patch files as well.
+COPY patches/ ./patches/
 RUN --mount=type=cache,id=pnpm-store-linux,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store && pnpm fetch --frozen-lockfile
 COPY . .
