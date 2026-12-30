@@ -1,4 +1,4 @@
-import { build as b, docJSONEqual, readDocJSON, writeDocJSON } from '@tessera/core';
+import { build as b, docJSONEqual, getPageContent, readDocJSON, writeDocJSON } from '@tessera/core';
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey, yUndoPluginKey } from '@tiptap/y-tiptap';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +34,41 @@ function inSync(editor: Editor, doc: Y.Doc): boolean {
 }
 
 describe('Yjs sync', () => {
+  it('retains the original shared textblock when Enter prepends a paragraph', () => {
+    const { editor, doc } = setup({ content: b.doc(b.paragraph('existing'), b.paragraph('next')) });
+    const { binding } = ySyncPluginKey.getState(editor.state) as {
+      binding: { type: Y.XmlFragment };
+    };
+    const original = binding.type.get(0);
+    editor.commands.setTextSelection(1);
+    pressKey(editor, 'Enter');
+    expect(editor.state.doc.childCount).toBe(3);
+    expect(editor.state.doc.child(1).textContent).toBe('existing');
+    expect(inSync(editor, doc)).toBe(true);
+    expect(binding.type.get(1)).toBe(original);
+  });
+
+  it('retains the original shared textblock when an identical block is prepended', () => {
+    const { editor, doc } = setup({ content: b.doc(b.paragraph('existing'), b.paragraph('next')) });
+    const { binding } = ySyncPluginKey.getState(editor.state) as {
+      binding: { type: Y.XmlFragment };
+    };
+    const original = binding.type.get(0);
+    // While offline, another client extends the text of the original shared paragraph.
+    const peer = new Y.Doc();
+    cleanups.push(() => peer.destroy());
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const text = (getPageContent(peer).get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    text.insert(text.length, '!');
+    editor.view.dispatch(editor.state.tr.split(1).insertText('existing', 1));
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer));
+    expect(editor.state.doc.childCount).toBe(3);
+    expect(editor.state.doc.child(0).textContent).toBe('existing');
+    expect(editor.state.doc.child(1).textContent).toBe('existing!');
+    expect(inSync(editor, doc)).toBe(true);
+    expect(binding.type.get(1)).toBe(original);
+  });
+
   it('handles a keystroke with the same work on a long page as on a short one', () => {
     // Lookups in y-tiptap's map between Yjs types and ProseMirror nodes, for one keystroke in
     // the middle of the page: diffing the page or walking it to the caret looks up every block.

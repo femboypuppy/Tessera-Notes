@@ -1,6 +1,7 @@
 import { Collaboration } from '@tiptap/extension-collaboration';
 import type { Node as PMNode } from '@tiptap/pm/model';
-import type { EditorState, Plugin, Selection } from '@tiptap/pm/state';
+import type { EditorState, Plugin, Selection, Transaction } from '@tiptap/pm/state';
+import { ReplaceStep } from '@tiptap/pm/transform';
 import type { EditorView } from '@tiptap/pm/view';
 import { updateYFragment, ySyncPluginKey, yUndoPluginKey } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
@@ -13,7 +14,8 @@ interface SyncBinding extends BindingMetadata {
   doc: Y.Doc;
   type: Y.XmlFragment;
   beforeTransactionSelection: unknown;
-  _prosemirrorChanged(doc: PMNode): void;
+  readonly invalidContentError: Error | null;
+  _prosemirrorChanged(doc: PMNode, changes?: readonly Transaction[]): void;
 }
 
 /** y-tiptap's undo plugin state. */
@@ -221,6 +223,24 @@ function writeEditAtCaret(
   if (edit.insert) yText.insert(edit.index, edit.insert);
 }
 
+/** Let y-tiptap retain the original Yjs textblock when content is inserted before its start. */
+function mayPrependTextblock(changes: readonly Transaction[] | undefined): boolean {
+  return (
+    changes?.some((change) =>
+      change.steps.some((step, index) => {
+        if (!(step instanceof ReplaceStep) || (step.from === step.to && !step.slice.openStart))
+          return false;
+        const before = change.docs[index]?.resolve(step.to);
+        return (
+          !!before?.parent.isTextblock &&
+          before.parentOffset === 0 &&
+          (step.from === step.to || step.from === before.before())
+        );
+      }),
+    ) ?? false
+  );
+}
+
 /**
  * After every view update, y-tiptap writes the document to Yjs in a transaction of its own. On a
  * long page, most of that work is the same whatever changed: `updateYFragment` diffs every
@@ -241,15 +261,21 @@ function trimLocalSync(plugin: Plugin): void {
     // The document before the view update being synced.
     let before: PMNode | null = null;
     const prosemirrorChanged = binding._prosemirrorChanged.bind(binding);
-    binding._prosemirrorChanged = (doc: PMNode) => {
-      if (binding.beforeTransactionSelection !== LOCAL_SYNC) {
-        prosemirrorChanged(doc);
+    binding._prosemirrorChanged = (doc: PMNode, changes?: readonly Transaction[]) => {
+      // The upstream binding owns invalid-content handling, the initial shared-content state,
+      // and structural prepends (including inside a nested block). Preserve its transaction batch.
+      if (
+        binding.beforeTransactionSelection !== LOCAL_SYNC ||
+        binding.invalidContentError !== null ||
+        binding.type.length === 0 ||
+        mayPrependTextblock(changes)
+      ) {
+        prosemirrorChanged(doc, changes);
         return;
       }
       binding.doc.transact(() => {
         if (before) writeEditAtCaret(binding, before, doc, view.state.selection);
-        if (!syncChangedBlock(binding, doc))
-          updateYFragment(binding.doc, binding.type, doc, binding);
+        if (!syncChangedBlock(binding, doc)) prosemirrorChanged(doc, changes);
       }, ySyncPluginKey);
     };
     return {
@@ -277,7 +303,7 @@ function trimLocalSync(plugin: Plugin): void {
 }
 
 /**
- * TipTap's Collaboration (Yjs through `@tiptap/y-tiptap` 3.0.9), with less work per keystroke.
+ * TipTap's Collaboration (Yjs through `@tiptap/y-tiptap` 3.3.3), with less work per keystroke.
  * y-tiptap does work in proportion to the page for every keystroke (issue #1): on a 2,000-block
  * page, about half of the editor's processing per keystroke in Firefox. This removes what Tessera
  * doesn't use ({@link skipSavedSelections}) and what can be skipped when one block changed
