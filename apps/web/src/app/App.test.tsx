@@ -365,7 +365,7 @@ describe('feature extension points', () => {
       }),
     ]);
     await createWorkspace(user, 'Orbit Lab');
-    await user.click(screen.getByRole('button', { name: /^Orbit Lab\s*—\s*Switch workspace$/ }));
+    await user.click(screen.getByRole('button', { name: 'Orbit Lab — Switch workspace' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Open folder…' }));
     await waitFor(() => expect(ran).toEqual(['Orbit Lab']));
   });
@@ -400,7 +400,7 @@ describe('feature extension points', () => {
     await waitFor(() => expect(opened).toHaveLength(2));
     expect(opened[1]?.workspace.info.name).toBe('Second');
     expect(
-      await screen.findByRole('button', { name: /^Second\s*—\s*Switch workspace$/ }),
+      await screen.findByRole('button', { name: 'Second — Switch workspace' }),
     ).toHaveTextContent('Second');
 
     // The current workspace's ID reopens it (services resolve again).
