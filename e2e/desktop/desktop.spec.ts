@@ -17,6 +17,29 @@ import {
 const MOD = 'ControlOrMeta';
 
 test.describe('in a browser', () => {
+  test('the workspace switcher names the current workspace and restores keyboard focus', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await createWorkspace(page, 'Orbit Lab');
+    const name = 'Orbit Lab — Switch workspace';
+    const trigger = page.getByRole('button', { name, exact: true });
+    await expect(trigger).toContainText('Orbit Lab');
+    await trigger.press('Enter');
+    const menu = page.getByRole('menu', { name, exact: true });
+    await expect(menu).toBeVisible();
+    const current = menu.getByRole('menuitemradio', { name: 'Orbit Lab', exact: true });
+    await expect(current).toBeChecked();
+    await page.keyboard.press('Home');
+    await expect(current).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'New workspace', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
   test('the desktop feature stays out of the way', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Create an empty workspace' })).toBeVisible();
@@ -81,7 +104,9 @@ test.describe('the desktop app (Tauri mocked)', () => {
   test('the sidebar workspace menu opens folders and the workspace picker', async ({ page }) => {
     await useDesktop(page);
     await createDesktopWorkspace(page, 'Apollo research');
-    await page.getByRole('button', { name: 'Switch workspace' }).click();
+    await page
+      .getByRole('button', { name: 'Apollo research — Switch workspace', exact: true })
+      .click();
     await expect(page.getByRole('menuitem', { name: 'Open folder…' })).toBeVisible();
     await page.getByRole('menuitem', { name: 'Open workspace…' }).click();
     await expect(page.getByRole('dialog', { name: 'Workspaces' })).toBeVisible();
@@ -117,8 +142,9 @@ test.describe('the desktop app (Tauri mocked)', () => {
     await expect(picker.getByText('~/Tessera/Apollo research')).toBeVisible();
     await queuePick(page, 'D:/Shared/Team notes');
     await picker.getByRole('button', { name: 'Open folder…' }).click();
-    const switcher = page.getByRole('button', { name: 'Switch workspace' });
-    await expect(switcher).toContainText('Team notes');
+    const switcher = (name: string) =>
+      page.getByRole('button', { name: `${name} — Switch workspace`, exact: true });
+    await expect(switcher('Team notes')).toContainText('Team notes');
     await expect.poll(async () => (await fakeState(page)).title).toBe('Team notes — Tessera');
 
     // Back to Apollo from the list, with the keyboard.
@@ -130,7 +156,7 @@ test.describe('the desktop app (Tauri mocked)', () => {
     await expect(rows.nth(1)).toBeFocused();
     await expect(rows.nth(1)).toContainText('Apollo research');
     await page.keyboard.press('Enter');
-    await expect(switcher).toContainText('Apollo research');
+    await expect(switcher('Apollo research')).toContainText('Apollo research');
 
     // A new workspace in a folder of its own.
     await page.keyboard.press(`${MOD}+o`);
@@ -139,7 +165,7 @@ test.describe('the desktop app (Tauri mocked)', () => {
     await form.getByLabel('Name').fill('Personal');
     await expect(form.getByText('Creates ~/Tessera/Personal')).toBeVisible();
     await form.getByRole('button', { name: 'Create workspace' }).click();
-    await expect(switcher).toContainText('Personal');
+    await expect(switcher('Personal')).toContainText('Personal');
 
     // Forgetting a workspace leaves its folder alone.
     await page.keyboard.press(`${MOD}+o`);
@@ -166,7 +192,9 @@ test.describe('the desktop app (Tauri mocked)', () => {
     await confirm.getByRole('button', { name: 'Use this folder' }).click();
     await expect(confirm).toContainText('This folder is synced by Dropbox');
     await confirm.getByRole('button', { name: 'Use it anyway' }).click();
-    await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText('Notes');
+    await expect(
+      page.getByRole('button', { name: 'Notes — Switch workspace', exact: true }),
+    ).toContainText('Notes');
 
     // Create something so the folder exists, then let "Dropbox" leave a conflicted copy.
     await createPage(page, 'Field notes');
@@ -212,7 +240,9 @@ test.describe('the desktop app (Tauri mocked)', () => {
     await page.getByRole('button', { name: 'New workspace…' }).click();
     await page.getByRole('dialog', { name: 'New workspace' }).getByLabel('Name').fill('Personal');
     await page.getByRole('button', { name: 'Create workspace' }).click();
-    await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText('Personal');
+    await expect(
+      page.getByRole('button', { name: 'Personal — Switch workspace', exact: true }),
+    ).toContainText('Personal');
     await expect(capture.getByText('Into Inbox · Personal')).toBeVisible();
     await expect(capture).toHaveURL(/\/capture$/);
     await capture.close();

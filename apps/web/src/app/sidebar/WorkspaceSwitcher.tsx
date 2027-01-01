@@ -19,7 +19,7 @@ import {
 } from '@tessera/ui';
 import { useAppContext, useContributions } from '@tessera/core/react';
 import { ChevronsUpDown, Plus, Settings } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { t } from '../../i18n';
 import { useWorkspaceControl } from '../WorkspaceRoot';
@@ -100,21 +100,25 @@ export function WorkspaceSwitcher() {
   const ctx = useAppContext();
   const menuItems = useContributions('workspaceMenuItems');
   const current = control.current;
+  const labelId = useId();
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            aria-label={t('switchWorkspace')}
             className="duration-fast flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-fg transition-colors outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover"
           >
             {current ? <WorkspaceBadge name={current.name} icon={current.icon} /> : null}
-            <span className="min-w-0 flex-1 truncate">{current?.name ?? t('appName')}</span>
+            <span id={labelId} className="min-w-0 flex-1 truncate">
+              {current?.name ?? t('appName')}{' '}
+              <span className="sr-only">— {t('switchWorkspace')}</span>
+            </span>
             <ChevronsUpDown className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-64">
+        {/* Reference the text directly so the menu name excludes the decorative badge. */}
+        <DropdownMenuContent aria-labelledby={labelId} align="start" className="w-64">
           <DropdownMenuLabel>{t('workspaces')}</DropdownMenuLabel>
           <DropdownMenuRadioGroup
             value={current?.id ?? ''}

@@ -28,9 +28,9 @@ test.describe('local persistence', () => {
     await expect(pageTree(page).getByRole('treeitem', { name: 'Launch checklist' })).toBeVisible();
     await expect(pageTree(page).getByRole('treeitem', { name: 'Crew roster' })).toBeVisible();
     expect(await readText(page, pageId)).toBe('T-minus 10 minutes');
-    await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText(
-      'Apollo research',
-    );
+    await expect(
+      page.getByRole('button', { name: 'Apollo research — Switch workspace', exact: true }),
+    ).toContainText('Apollo research');
   });
 
   test('keeps two tabs of a workspace in sync without a server', async ({ page, context }) => {
