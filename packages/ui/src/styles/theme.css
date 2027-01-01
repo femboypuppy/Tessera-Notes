@@ -142,7 +142,6 @@
 
 @keyframes tess-slide-in-left {
   from {
-    opacity: 0;
     transform: translateX(-16px);
   }
 }
