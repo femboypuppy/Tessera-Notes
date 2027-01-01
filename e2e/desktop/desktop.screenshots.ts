@@ -103,9 +103,9 @@ const FOLDERS = {
 test('desktop screenshots', async ({ page, context }) => {
   await useDesktop(page, { registry: REGISTRY, folders: FOLDERS });
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText(
-    'Apollo research',
-  );
+  await expect(
+    page.getByRole('button', { name: 'Apollo research — Switch workspace', exact: true }),
+  ).toContainText('Apollo research');
 
   for (const title of [
     'Apollo program',
@@ -165,7 +165,9 @@ test('desktop screenshots', async ({ page, context }) => {
   await page.keyboard.press('Backspace');
   await expect(body.getByRole('heading', { name: 'Milestones' })).toBeVisible();
   await expect(body.locator('li')).toHaveCount(3);
-  await page.getByRole('button', { name: 'Switch workspace' }).focus();
+  await page
+    .getByRole('button', { name: 'Apollo research — Switch workspace', exact: true })
+    .focus();
   await quiet(page);
   await snap(page, 'desktop-window');
 

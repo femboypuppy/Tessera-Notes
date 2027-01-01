@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { addView } from '../databases/helpers';
 import { formatViolations, scanAccessibility } from '../support';
 
 /**
@@ -180,4 +181,43 @@ test('with reduced motion, the page title fits its text on every page', async ({
   await page.getByRole('button', { name: 'Open sidebar' }).click();
   await openPage(page, 'Yuri Gagarin', 'Knowledge garden');
   expect(await lines()).toBe(1);
+});
+
+test('board and gallery cards announce visible properties and support keyboard actions', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openDemo(page, 'light');
+  await openPage(page, 'Projects');
+  const task = 'Launch-window countdown for the simulator';
+  const name = task + ' Medium Theo Oct 16, 2026';
+  const card = page.getByRole('button', { name, exact: true });
+  const peek = page.getByRole('dialog', { name: task, exact: true });
+  const actions = page.getByRole('button', { name: 'Row actions for ' + task, exact: true });
+  await expect(card).toBeVisible();
+  await card.press('Enter');
+  await expect(peek).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(peek).toBeHidden();
+
+  await actions.press('Enter');
+  await page.getByRole('menuitem', { name: 'Move to', exact: true }).press('ArrowRight');
+  await page.getByRole('menuitem', { name: 'Done', exact: true }).press('Enter');
+  const done = page.getByRole('region', { name: 'Done', exact: true });
+  await expect(done.getByRole('button', { name, exact: true })).toBeVisible();
+
+  await addView(page, 'Gallery');
+  await page.getByRole('button', { name: 'Properties', exact: true }).click();
+  for (const property of ['Priority', 'Owner', 'Due']) {
+    await page.getByRole('switch', { name: property, exact: true }).click();
+  }
+  await page.keyboard.press('Escape');
+  await expect(card).toBeVisible();
+  await expectAccessible(page, 'Projects gallery');
+  for (const key of ['Enter', 'Space']) {
+    await card.press(key);
+    await expect(peek).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(peek).toBeHidden();
+  }
 });
