@@ -229,9 +229,15 @@ export function inlineToMdast(content: readonly InlineJSON[], ctx: Context): Phr
       case 'hardBreak':
         target.push({ type: 'break' });
         break;
-      case 'tag':
+      case 'tag': {
+        const previous = target.at(-1);
+        // Inline HTML can introduce a tag boundary that disappears on import. Preserve the
+        // boundary without adding visible whitespace or turning the tag into plain text.
+        if (previous?.type === 'text' && /\S$/.test(previous.value))
+          target.push({ type: 'html', value: '<!---->' });
         target.push({ type: 'tag', value: node.attrs.name });
         break;
+      }
       case 'pageLink':
         target.push(pageLinkNode(node, ctx));
         break;
