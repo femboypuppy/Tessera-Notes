@@ -1,0 +1,100 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 4c6ed2d5cea5fa92fe5d8cd2ea1ec31d15a61997..3f61a586a18c54500fa6140340c71068bbbdfcdf 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -1622,7 +1622,26 @@ var ProsemirrorBinding = class {
+ 	}
+ 	createDocumentTransaction() {
+ 		const content = this.createDocumentContent();
+-		return this._tr.replace(0, this.view.state.doc.content.size, new prosemirror_model.Slice(content, 0, 0));
++		const tr = this._tr;
++		if (this.projectionError === null && tr.doc.content.eq(content)) {
++			const replacements = new Map();
++			const visit = (projected, existing) => {
++				if (projected === existing) return;
++				replacements.set(projected, existing);
++				projected.forEach((child, _offset, index) => visit(child, existing.child(index)));
++			};
++			content.forEach((child, _offset, index) => visit(child, tr.doc.child(index)));
++			const projected = projectedMappings.get(this.mapping);
++			for (const [type, node] of this.mapping) {
++				if (Array.isArray(node)) continue;
++				const existing = replacements.get(node);
++				if (existing === void 0) continue;
++				this.mapping.set(type, existing);
++				if (projected?.get(type) === node) projected.set(type, existing);
++			}
++			return tr;
++		}
++		return tr.replace(0, tr.doc.content.size, new prosemirror_model.Slice(content, 0, 0));
+ 	}
+ 	unrenderSnapshot() {
+ 		this.mapping.clear();
+diff --git a/dist/index.js b/dist/index.js
+index d16fd4cd6e9517fab63faccf21788640bf840ca9..6e971c18ec97f46cd77f843943aed80ee04c8d46 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1591,7 +1591,26 @@ var ProsemirrorBinding = class {
+ 	}
+ 	createDocumentTransaction() {
+ 		const content = this.createDocumentContent();
+-		return this._tr.replace(0, this.view.state.doc.content.size, new PModel.Slice(content, 0, 0));
++		const tr = this._tr;
++		if (this.projectionError === null && tr.doc.content.eq(content)) {
++			const replacements = new Map();
++			const visit = (projected, existing) => {
++				if (projected === existing) return;
++				replacements.set(projected, existing);
++				projected.forEach((child, _offset, index) => visit(child, existing.child(index)));
++			};
++			content.forEach((child, _offset, index) => visit(child, tr.doc.child(index)));
++			const projected = projectedMappings.get(this.mapping);
++			for (const [type, node] of this.mapping) {
++				if (Array.isArray(node)) continue;
++				const existing = replacements.get(node);
++				if (existing === void 0) continue;
++				this.mapping.set(type, existing);
++				if (projected?.get(type) === node) projected.set(type, existing);
++			}
++			return tr;
++		}
++		return tr.replace(0, tr.doc.content.size, new PModel.Slice(content, 0, 0));
+ 	}
+ 	unrenderSnapshot() {
+ 		this.mapping.clear();
+diff --git a/src/lib/utils/binding/ProsemirrorBinding.ts b/src/lib/utils/binding/ProsemirrorBinding.ts
+index 8012df48f7f7f4188aa1ab3bed8637fa85b02df4..9813400639f0d28fecdf02145b4f9b45e2585814 100644
+--- a/src/lib/utils/binding/ProsemirrorBinding.ts
++++ b/src/lib/utils/binding/ProsemirrorBinding.ts
+@@ -218,8 +218,29 @@ export class ProsemirrorBinding {
+ 
+   private createDocumentTransaction(): Transaction {
+     const content = this.createDocumentContent()
+-
+-    return this._tr.replace(0, this.view.state.doc.content.size, new PModel.Slice(content, 0, 0))
++    const tr = this._tr
++    if (this.projectionError === null && tr.doc.content.eq(content)) {
++      // Projection still validates every shared node. When it yields the exact same content,
++      // keep the current document and retarget the fresh projection mappings to its nodes.
++      // Otherwise the next remote change would replace all equal-but-distinct mapped siblings.
++      const replacements = new Map<PModel.Node, PModel.Node>()
++      const visit = (projected: PModel.Node, existing: PModel.Node) => {
++        if (projected === existing) return
++        replacements.set(projected, existing)
++        projected.forEach((child, _offset, index) => visit(child, existing.child(index)))
++      }
++      content.forEach((child, _offset, index) => visit(child, tr.doc.child(index)))
++      const projected = projectedMappings.get(this.mapping)
++      for (const [type, node] of this.mapping) {
++        if (Array.isArray(node)) continue
++        const existing = replacements.get(node)
++        if (existing === undefined) continue
++        this.mapping.set(type, existing)
++        if (projected?.get(type) === node) projected.set(type, existing)
++      }
++      return tr
++    }
++    return tr.replace(0, tr.doc.content.size, new PModel.Slice(content, 0, 0))
+   }
+ 
+   unrenderSnapshot() {

@@ -28,6 +28,8 @@ RUN apk add --no-cache python3 make g++ \
  && npm install --global --no-fund --no-audit pnpm@${PNPM_VERSION}
 WORKDIR /repo
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+# The lockfile references patched packages; pnpm fetch needs the patch files as well.
+COPY patches/ ./patches/
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store \
  && pnpm fetch --frozen-lockfile

@@ -142,7 +142,12 @@ export function inlineToMdast(content: readonly InlineJSON[], ctx: Context): Phr
       if (frame?.close) current().push({ type: 'html', value: frame.close });
     }
   };
-  const structural = content.map(structuralMarks);
+  const structural = content.map((node, index) => {
+    // Close marks before the break that introduces a tag. A closing underscore after
+    // the tag would become part of its name, and one before it would hide the boundary.
+    if (node.type === 'hardBreak' && content[index + 1]?.type === 'tag') return [];
+    return structuralMarks(node);
+  });
   const extent = (from: number, key: string): number => {
     let count = 0;
     for (let i = from; i < content.length; i += 1) {

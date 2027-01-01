@@ -1,9 +1,11 @@
-import { build as b, docJSONEqual, readDocJSON, writeDocJSON } from '@tessera/core';
-import type { Editor } from '@tiptap/core';
+import { build as b, docJSONEqual, getPageContent, readDocJSON, writeDocJSON } from '@tessera/core';
+import { Editor } from '@tiptap/core';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { ySyncPluginKey, yUndoPluginKey } from '@tiptap/y-tiptap';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { deleteBlocks, moveBlock } from '../actions/blocks';
+import { editorExtensions } from '../editor-extensions';
 import { createTestEditor, linkDocs, pressKey, typeText } from '../test-utils';
 import { editAtCaret } from './collaboration';
 
@@ -34,6 +36,137 @@ function inSync(editor: Editor, doc: Y.Doc): boolean {
 }
 
 describe('Yjs sync', () => {
+  it('preserves unchanged paragraph identities when collaboration views are reinitialized', () => {
+    const { editor, doc } = setup({
+      content: b.doc(b.paragraph('first'), b.paragraph('middle'), b.paragraph('last')),
+    });
+    const original = editor.state.doc;
+    const key = new PluginKey('identity-regression');
+    editor.registerPlugin(new Plugin({ key }));
+    expect(editor.state.doc).toBe(original);
+    expect(inSync(editor, doc)).toBe(true);
+    editor.unregisterPlugin(key);
+    expect(editor.state.doc).toBe(original);
+    // The first edit after reinitialization can arrive from a collaborator.
+    const peer = new Y.Doc();
+    cleanups.push(() => peer.destroy());
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const text = (getPageContent(peer).get(1) as Y.XmlElement).get(0) as Y.XmlText;
+    text.insert(text.length, '!');
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer));
+    expect(editor.state.doc.child(1).textContent).toBe('middle!');
+    expect(editor.state.doc.child(0)).toBe(original.child(0));
+    expect(editor.state.doc.child(2)).toBe(original.child(2));
+    expect(inSync(editor, doc)).toBe(true);
+    editor.commands.setTextSelection(1);
+    typeText(editor, '+');
+    expect(editor.state.doc.child(0).textContent).toBe('+first');
+    expect(inSync(editor, doc)).toBe(true);
+  });
+
+  it('retargets nested projected nodes without changing the order of overlapping marks', () => {
+    const { editor, doc } = setup({
+      content: b.doc(
+        b.blockquote(
+          b.paragraph('first'),
+          b.paragraph(b.text('marked', b.mark.bold(), b.mark.italic())),
+        ),
+        b.paragraph('last'),
+      ),
+    });
+    const original = editor.state.doc;
+    const key = new PluginKey('nested-projection');
+    editor.registerPlugin(new Plugin({ key }));
+    expect(editor.state.doc).toBe(original);
+    const peer = new Y.Doc();
+    cleanups.push(() => peer.destroy());
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const quote = getPageContent(peer).get(0) as Y.XmlElement;
+    const first = (quote.get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    first.insert(first.length, '!');
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer));
+    expect(editor.state.doc.child(0).child(0).textContent).toBe('first!');
+    expect(editor.state.doc.child(0).child(1)).toBe(original.child(0).child(1));
+    expect(editor.state.doc.child(1)).toBe(original.child(1));
+    expect(inSync(editor, doc)).toBe(true);
+  });
+
+  it('validates unsupported shared content during plugin reinitialization and recovers', () => {
+    const doc = new Y.Doc();
+    writeDocJSON(doc, b.doc(b.paragraph('initial')));
+    const fragment = getPageContent(doc);
+    const element = document.createElement('div');
+    document.body.appendChild(element);
+    const onContentError = vi.fn();
+    const editor = new Editor({
+      element,
+      extensions: editorExtensions({ fragment }),
+      enableContentCheck: true,
+      onContentError,
+    });
+    cleanups.push(() => {
+      editor.destroy();
+      element.remove();
+      doc.destroy();
+    });
+    const binding = (
+      ySyncPluginKey.getState(editor.state) as { binding: { invalidContentError: Error | null } }
+    ).binding;
+    const unsupported = new Y.XmlElement('unsupportedBlock');
+    fragment.insert(1, [unsupported]);
+    expect(binding.invalidContentError).not.toBeNull();
+    expect(onContentError).toHaveBeenCalled();
+    expect(editor.isEditable).toBe(false);
+    const key = new PluginKey('invalid-projection');
+    editor.registerPlugin(new Plugin({ key }));
+    expect(fragment.get(1)).toBe(unsupported);
+    expect(binding.invalidContentError).not.toBeNull();
+    expect(editor.isEditable).toBe(false);
+    editor.unregisterPlugin(key);
+    fragment.delete(1, 1);
+    expect(binding.invalidContentError).toBeNull();
+    expect(editor.isEditable).toBe(true);
+    editor.commands.setTextSelection(1);
+    typeText(editor, '+');
+    expect(editor.state.doc.child(0).textContent).toBe('+initial');
+    expect(inSync(editor, doc)).toBe(true);
+  });
+
+  it('retains the original shared textblock when Enter prepends a paragraph', () => {
+    const { editor, doc } = setup({ content: b.doc(b.paragraph('existing'), b.paragraph('next')) });
+    const { binding } = ySyncPluginKey.getState(editor.state) as {
+      binding: { type: Y.XmlFragment };
+    };
+    const original = binding.type.get(0);
+    editor.commands.setTextSelection(1);
+    pressKey(editor, 'Enter');
+    expect(editor.state.doc.childCount).toBe(3);
+    expect(editor.state.doc.child(1).textContent).toBe('existing');
+    expect(inSync(editor, doc)).toBe(true);
+    expect(binding.type.get(1)).toBe(original);
+  });
+
+  it('retains the original shared textblock when an identical block is prepended', () => {
+    const { editor, doc } = setup({ content: b.doc(b.paragraph('existing'), b.paragraph('next')) });
+    const { binding } = ySyncPluginKey.getState(editor.state) as {
+      binding: { type: Y.XmlFragment };
+    };
+    const original = binding.type.get(0);
+    // While offline, another client extends the text of the original shared paragraph.
+    const peer = new Y.Doc();
+    cleanups.push(() => peer.destroy());
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const text = (getPageContent(peer).get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    text.insert(text.length, '!');
+    editor.view.dispatch(editor.state.tr.split(1).insertText('existing', 1));
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer));
+    expect(editor.state.doc.childCount).toBe(3);
+    expect(editor.state.doc.child(0).textContent).toBe('existing');
+    expect(editor.state.doc.child(1).textContent).toBe('existing!');
+    expect(inSync(editor, doc)).toBe(true);
+    expect(binding.type.get(1)).toBe(original);
+  });
+
   it('handles a keystroke with the same work on a long page as on a short one', () => {
     // Lookups in y-tiptap's map between Yjs types and ProseMirror nodes, for one keystroke in
     // the middle of the page: diffing the page or walking it to the caret looks up every block.

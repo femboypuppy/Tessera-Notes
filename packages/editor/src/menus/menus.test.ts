@@ -264,7 +264,7 @@ describe('pasting URLs', () => {
       preventDefault: () => undefined,
     } as unknown as ClipboardEvent;
     const view = editor.view;
-    return !!view.someProp('handlePaste', (handler) => handler(view, event, Slice.empty));
+    return !!view.someProp('handlePaste', (handler) => handler(view, event, Slice.empty, false));
   }
 
   it('links the selected text', async () => {

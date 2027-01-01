@@ -48,7 +48,7 @@ function paste(editor: Editor, data: Record<string, string>): boolean {
     preventDefault: () => undefined,
   } as unknown as ClipboardEvent;
   const { view } = editor;
-  return !!view.someProp('handlePaste', (handler) => handler(view, event, Slice.empty));
+  return !!view.someProp('handlePaste', (handler) => handler(view, event, Slice.empty, false));
 }
 
 describe('copy', () => {
